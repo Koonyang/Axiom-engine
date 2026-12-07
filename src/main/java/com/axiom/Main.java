@@ -1,0 +1,374 @@
+package com.axiom;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/**
+ * Minimal MCP-over-stdio server.
+ * Protocol messages are newline-delimited JSON-RPC. Never write logs to stdout.
+ */
+public final class Main {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ExecutorService JOBS = Executors.newFixedThreadPool(2);
+    private static final Map<String, Future<JsonNode>> TASKS = new ConcurrentHashMap<>();
+    private static final Path ROOT = Paths.get("").toAbsolutePath().normalize();
+    private static final Path INPUT = ROOT.resolve("data/input").normalize();
+    private static final Path OUTPUT = ROOT.resolve("data/output").normalize();
+
+    public static void main(String[] args) throws Exception {
+        Files.createDirectories(INPUT);
+        Files.createDirectories(OUTPUT);
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+             BufferedWriter out = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.isBlank()) continue;
+                JsonNode request;
+                try { request = JSON.readTree(line); }
+                catch (Exception e) { continue; }
+                JsonNode id = request.get("id");
+                String method = request.path("method").asText("");
+                JsonNode params = request.path("params");
+                if (id == null) continue;
+                ObjectNode response = JSON.createObjectNode();
+                response.put("jsonrpc", "2.0");
+                response.set("id", id);
+                try {
+                    JsonNode result = handle(method, params);
+                    response.set("result", result == null ? JSON.createObjectNode() : result);
+                } catch (Exception e) {
+                    ObjectNode error = JSON.createObjectNode();
+                    error.put("code", -32602);
+                    error.put("message", safeMessage(e));
+                    response.set("error", error);
+                }
+                out.write(JSON.writeValueAsString(response));
+                out.newLine();
+                out.flush();
+            }
+        } finally {
+            JOBS.shutdownNow();
+        }
+    }
+
+    private static JsonNode handle(String method, JsonNode p) throws Exception {
+        return switch (method) {
+            case "initialize" -> {
+                ObjectNode r = JSON.createObjectNode();
+                r.put("protocolVersion", "2025-03-26");
+                ObjectNode caps = r.putObject("capabilities");
+                caps.putObject("tools");
+                ObjectNode server = r.putObject("serverInfo");
+                server.put("name", "axiom-engine");
+                server.put("version", "0.1.0");
+                yield r;
+            }
+            case "ping" -> JSON.createObjectNode();
+            case "tools/list" -> toolsList();
+            case "tools/call" -> callTool(p.path("name").asText(), p.path("arguments"));
+            default -> throw new IllegalArgumentException("Unsupported MCP method: " + method);
+        };
+    }
+
+    private static ObjectNode toolsList() {
+        ObjectNode root = JSON.createObjectNode();
+        ArrayNode tools = root.putArray("tools");
+        addTool(tools, "calculate", "기본 수학 연산", schema("operation", "string", "a", "number", "b", "number"));
+        addTool(tools, "matrix_operation", "행렬 곱셈", schema("matrix_a", "array", "matrix_b", "array"));
+        addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
+        addTool(tools, "filter_dataset", "CSV 행 필터링", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
+        addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
+        addTool(tools, "execute_code", "Docker 격리 코드 실행 (초기 버전 비활성화)", schema("language", "string", "code", "string"));
+        addTool(tools, "submit_batch", "비동기 계산 작업 등록", schema("operation", "string", "a", "number", "b", "number"));
+        addTool(tools, "get_task_status", "작업 상태 조회", schema("task_id", "string"));
+        addTool(tools, "get_task_result", "작업 결과 조회", schema("task_id", "string"));
+        addTool(tools, "cancel_task", "작업 취소", schema("task_id", "string"));
+        return root;
+    }
+
+    private static ObjectNode schema(String... pairs) {
+        ObjectNode s = JSON.createObjectNode();
+        s.put("type", "object");
+        ObjectNode props = s.putObject("properties");
+        for (int i = 0; i < pairs.length; i += 2) props.putObject(pairs[i]).put("type", pairs[i + 1]);
+        ArrayNode req = s.putArray("required");
+        for (int i = 0; i < pairs.length; i += 2) req.add(pairs[i]);
+        s.put("additionalProperties", false);
+        return s;
+    }
+
+    private static void addTool(ArrayNode arr, String name, String desc, ObjectNode schema) {
+        ObjectNode t = arr.addObject();
+        t.put("name", name);
+        t.put("description", desc);
+        t.set("inputSchema", schema);
+    }
+
+    private static JsonNode callTool(String name, JsonNode a) throws Exception {
+        JsonNode result;
+        switch (name) {
+            case "calculate" -> result = calculate(a);
+            case "matrix_operation" -> result = matrix(a);
+            case "analyze_dataset" -> result = analyze(a);
+            case "filter_dataset" -> result = filter(a);
+            case "transform_file" -> result = transform(a);
+            case "execute_code" -> throw new UnsupportedOperationException(
+                "Code execution is intentionally disabled in this starter build. Add and security-test the Docker runner before enabling it.");
+            case "submit_batch" -> result = submit(a);
+            case "get_task_status" -> result = taskStatus(a);
+            case "get_task_result" -> result = taskResult(a);
+            case "cancel_task" -> result = cancel(a);
+            default -> throw new IllegalArgumentException("Unknown tool: " + name);
+        }
+        ObjectNode wrapped = JSON.createObjectNode();
+        ArrayNode content = wrapped.putArray("content");
+        ObjectNode item = content.addObject();
+        item.put("type", "text");
+        item.put("text", JSON.writeValueAsString(result));
+        wrapped.put("isError", false);
+        return wrapped;
+    }
+
+    private static ObjectNode calculate(JsonNode a) {
+        String op = requiredText(a, "operation");
+        double x = requiredDouble(a, "a"), y = requiredDouble(a, "b");
+        double v = switch (op) {
+            case "add" -> x + y;
+            case "subtract" -> x - y;
+            case "multiply" -> x * y;
+            case "divide" -> { if (y == 0) throw new IllegalArgumentException("0으로 나눌 수 없습니다."); yield x / y; }
+            case "power" -> Math.pow(x, y);
+            case "modulo" -> x % y;
+            default -> throw new IllegalArgumentException("지원하지 않는 연산: " + op);
+        };
+        if (!Double.isFinite(v)) throw new IllegalArgumentException("결과가 유한한 숫자가 아닙니다.");
+        ObjectNode r = JSON.createObjectNode();
+        r.put("success", true);
+        r.put("result", v);
+        return r;
+    }
+
+    private static ObjectNode matrix(JsonNode a) {
+        double[][] x = readMatrix(a.path("matrix_a")), y = readMatrix(a.path("matrix_b"));
+        if (x.length == 0 || y.length == 0 || x[0].length != y.length)
+            throw new IllegalArgumentException("행렬 크기가 맞지 않습니다.");
+        int m = x.length, n = y[0].length, k = y.length;
+        for (double[] row : x) if (row.length != k) throw new IllegalArgumentException("첫 번째 행렬이 불규칙합니다.");
+        for (double[] row : y) if (row.length != n) throw new IllegalArgumentException("두 번째 행렬이 불규칙합니다.");
+        ArrayNode rows = JSON.createArrayNode();
+        for (int i = 0; i < m; i++) {
+            ArrayNode row = rows.addArray();
+            for (int j = 0; j < n; j++) {
+                double s = 0;
+                for (int q = 0; q < k; q++) s += x[i][q] * y[q][j];
+                row.add(s);
+            }
+        }
+        ObjectNode r = JSON.createObjectNode();
+        r.put("success", true);
+        r.set("result", rows);
+        return r;
+    }
+
+    private static double[][] readMatrix(JsonNode n) {
+        if (!n.isArray()) throw new IllegalArgumentException("행렬은 배열이어야 합니다.");
+        double[][] m = new double[n.size()][];
+        for (int i = 0; i < n.size(); i++) {
+            JsonNode row = n.get(i);
+            if (!row.isArray()) throw new IllegalArgumentException("행은 배열이어야 합니다.");
+            m[i] = new double[row.size()];
+            for (int j = 0; j < row.size(); j++) {
+                if (!row.get(j).isNumber()) throw new IllegalArgumentException("행렬 원소는 숫자여야 합니다.");
+                m[i][j] = row.get(j).asDouble();
+            }
+        }
+        return m;
+    }
+
+    private static ObjectNode analyze(JsonNode a) throws IOException {
+        Path f = inputFile(requiredText(a, "file"));
+        try (BufferedReader br = Files.newBufferedReader(f, StandardCharsets.UTF_8)) {
+            String header = br.readLine();
+            if (header == null) throw new IllegalArgumentException("빈 CSV 파일입니다.");
+            String[] cols = header.split(",", -1);
+            double[] sum = new double[cols.length], min = new double[cols.length], max = new double[cols.length];
+            long[] count = new long[cols.length];
+            Arrays.fill(min, Double.POSITIVE_INFINITY);
+            Arrays.fill(max, Double.NEGATIVE_INFINITY);
+            long rows = 0;
+            String line;
+            while ((line = br.readLine()) != null) {
+                String[] cells = line.split(",", -1);
+                rows++;
+                for (int i = 0; i < Math.min(cells.length, cols.length); i++) {
+                    try {
+                        double v = Double.parseDouble(cells[i].trim());
+                        sum[i] += v;
+                        min[i] = Math.min(min[i], v);
+                        max[i] = Math.max(max[i], v);
+                        count[i]++;
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
+            ObjectNode r = JSON.createObjectNode();
+            r.put("success", true);
+            r.put("rows", rows);
+            ArrayNode stats = r.putArray("numeric_columns");
+            for (int i = 0; i < cols.length; i++) if (count[i] > 0) {
+                ObjectNode s = stats.addObject();
+                s.put("column", cols[i]);
+                s.put("count", count[i]);
+                s.put("mean", sum[i] / count[i]);
+                s.put("min", min[i]);
+                s.put("max", max[i]);
+            }
+            return r;
+        }
+    }
+
+    private static ObjectNode filter(JsonNode a) throws IOException {
+        Path in = inputFile(requiredText(a, "file"));
+        String col = requiredText(a, "column"), op = requiredText(a, "operator"), value = requiredText(a, "value");
+        Path out = outputFile("filtered-" + System.currentTimeMillis() + ".csv");
+        try (BufferedReader br = Files.newBufferedReader(in, StandardCharsets.UTF_8);
+             BufferedWriter bw = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
+            String h = br.readLine();
+            if (h == null) throw new IllegalArgumentException("빈 CSV 파일입니다.");
+            String[] headers = h.split(",", -1);
+            int idx = Arrays.asList(headers).indexOf(col);
+            if (idx < 0) throw new IllegalArgumentException("열을 찾을 수 없습니다: " + col);
+            bw.write(h);
+            bw.newLine();
+            long kept = 0;
+            String line;
+            while ((line = br.readLine()) != null) {
+                String[] c = line.split(",", -1);
+                if (idx >= c.length) continue;
+                if (compare(c[idx].trim(), op, value)) {
+                    bw.write(line);
+                    bw.newLine();
+                    kept++;
+                }
+            }
+            ObjectNode r = JSON.createObjectNode();
+            r.put("success", true);
+            r.put("output_file", ROOT.relativize(out).toString());
+            r.put("rows_kept", kept);
+            return r;
+        }
+    }
+
+    private static boolean compare(String x, String op, String y) {
+        try {
+            double a = Double.parseDouble(x), b = Double.parseDouble(y);
+            return switch (op) {
+                case "eq" -> a == b;
+                case "gt" -> a > b;
+                case "gte" -> a >= b;
+                case "lt" -> a < b;
+                case "lte" -> a <= b;
+                default -> false;
+            };
+        } catch (NumberFormatException e) {
+            return switch (op) {
+                case "eq" -> x.equals(y);
+                case "contains" -> x.contains(y);
+                default -> false;
+            };
+        }
+    }
+
+    private static ObjectNode transform(JsonNode a) throws IOException {
+        Path in = inputFile(requiredText(a, "file"));
+        String name = requiredText(a, "output");
+        if (name.contains("/") || name.contains("\\") || name.contains(".."))
+            throw new IllegalArgumentException("출력 파일명만 지정할 수 있습니다.");
+        Path out = outputFile(name);
+        Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
+        ObjectNode r = JSON.createObjectNode();
+        r.put("success", true);
+        r.put("output_file", ROOT.relativize(out).toString());
+        r.put("bytes", Files.size(out));
+        return r;
+    }
+
+    private static ObjectNode submit(JsonNode a) {
+        String id = UUID.randomUUID().toString();
+        Future<JsonNode> f = JOBS.submit(() -> calculate(a));
+        TASKS.put(id, f);
+        ObjectNode r = JSON.createObjectNode();
+        r.put("success", true);
+        r.put("task_id", id);
+        return r;
+    }
+
+    private static ObjectNode taskStatus(JsonNode a) {
+        Future<JsonNode> f = task(a);
+        ObjectNode r = JSON.createObjectNode();
+        r.put("task_id", requiredText(a, "task_id"));
+        r.put("status", f.isCancelled() ? "cancelled" : f.isDone() ? "completed" : "running");
+        return r;
+    }
+
+    private static ObjectNode taskResult(JsonNode a) throws Exception {
+        Future<JsonNode> f = task(a);
+        if (!f.isDone()) throw new IllegalStateException("작업이 아직 완료되지 않았습니다.");
+        if (f.isCancelled()) throw new IllegalStateException("작업이 취소되었습니다.");
+        ObjectNode r = JSON.createObjectNode();
+        r.set("result", f.get());
+        return r;
+    }
+
+    private static ObjectNode cancel(JsonNode a) {
+        Future<JsonNode> f = task(a);
+        ObjectNode r = JSON.createObjectNode();
+        r.put("cancelled", f.cancel(true));
+        return r;
+    }
+
+    private static Future<JsonNode> task(JsonNode a) {
+        String id = requiredText(a, "task_id");
+        Future<JsonNode> f = TASKS.get(id);
+        if (f == null) throw new IllegalArgumentException("작업을 찾을 수 없습니다.");
+        return f;
+    }
+
+    private static Path inputFile(String name) {
+        Path p = INPUT.resolve(name).normalize();
+        if (!p.startsWith(INPUT) || !Files.isRegularFile(p))
+            throw new IllegalArgumentException("data/input 내부의 기존 파일만 사용할 수 있습니다.");
+        return p;
+    }
+
+    private static Path outputFile(String name) {
+        Path p = OUTPUT.resolve(name).normalize();
+        if (!p.startsWith(OUTPUT)) throw new IllegalArgumentException("잘못된 출력 경로입니다.");
+        return p;
+    }
+
+    private static String requiredText(JsonNode n, String key) {
+        JsonNode v = n.get(key);
+        if (v == null || v.isNull() || !v.isValueNode() || v.asText().isBlank())
+            throw new IllegalArgumentException("필수 문자열 누락: " + key);
+        return v.asText();
+    }
+
+    private static double requiredDouble(JsonNode n, String key) {
+        JsonNode v = n.get(key);
+        if (v == null || !v.isNumber()) throw new IllegalArgumentException("필수 숫자 누락: " + key);
+        double d = v.asDouble();
+        if (!Double.isFinite(d)) throw new IllegalArgumentException("유효하지 않은 숫자: " + key);
+        return d;
+    }
+
+    private static String safeMessage(Exception e) {
+        String m = e.getMessage();
+        return m == null ? e.getClass().getSimpleName() : m.replaceAll("[\\r\\n]+", " ");
+    }
+}
