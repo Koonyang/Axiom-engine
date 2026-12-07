@@ -51,3 +51,30 @@ Claude Code에서 \`/mcp\` 명령으로 연결을 확인합니다.
 코드 실행은 호스트 JVM에서 수행하지 않습니다. Docker 샌드박스, 리소스 제한, 읽기 전용 파일시스템, 비특권 사용자, 네트워크 차단, 임시 작업 디렉터리 및 시간 제한을 검증한 뒤 별도 모듈로 구현해야 합니다.
 
 현재 MCP 프로토콜 메시지는 직접 JSON-RPC로 처리하는 최소 구현이며 공식 MCP SDK를 사용하지 않습니다. 실제 배포 전 SDK 기반 구현 및 프로토콜 적합성 테스트가 필요합니다. 현재 전송 방식은 STDIO이므로 원격 ChatGPT 연결을 위한 HTTP 전송은 아직 포함되지 않았습니다.
+
+
+## Remote MCP over HTTP (stateless)
+
+The server also supports a stateless JSON-response MCP endpoint at \`POST /mcp\`.
+It requires a bearer token and limits request bodies to 1 MiB.
+
+Linux/macOS:
+~~~bash
+export AXIOM_API_TOKEN="$(openssl rand -hex 32)"
+export PORT=8080
+java -jar build/libs/axiom-engine-0.1.0.jar --http
+~~~
+
+PowerShell:
+~~~powershell
+$env:AXIOM_API_TOKEN = "replace-with-a-long-random-secret"
+$env:PORT = "8080"
+java -jar .\build\libs\axiom-engine-0.1.0.jar --http
+~~~
+
+Send JSON-RPC POST requests to \`http://HOST:8080/mcp\` with:
+- \`Authorization: Bearer YOUR_TOKEN\`
+- \`Content-Type: application/json\`
+- \`Accept: application/json\`
+
+Do not expose this plain-HTTP listener directly to the public internet. Put it behind a TLS reverse proxy or a trusted private network. Store the token in the hosting provider's secret manager, never in Git. This first HTTP transport is stateless and returns JSON responses; server-initiated notifications and SSE streaming are not implemented yet. It is suitable for initial private integration testing, not a hardened public multi-tenant service.
