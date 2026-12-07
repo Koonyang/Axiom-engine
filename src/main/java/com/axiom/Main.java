@@ -340,7 +340,7 @@ public final class Main {
     }
 
     private static Path inputFile(String name) {
-        if (name.contains("/") || name.contains("\\\\") || name.equals(".") || name.equals(".."))
+        if (name.contains("/") || name.contains("\\") || name.equals(".") || name.equals(".."))
             throw new IllegalArgumentException("입력 파일명만 지정할 수 있습니다.");
         try {
             Path inputRoot = INPUT.toRealPath();
@@ -357,7 +357,7 @@ public final class Main {
     }
 
     private static Path outputFile(String name) {
-        if (name.isBlank() || name.contains("/") || name.contains("\\\\") || name.equals(".") || name.equals(".."))
+        if (name.isBlank() || name.contains("/") || name.contains("\\") || name.equals(".") || name.equals(".."))
             throw new IllegalArgumentException("출력 파일명만 지정할 수 있습니다.");
         if (Files.isSymbolicLink(OUTPUT))
             throw new IllegalArgumentException("출력 폴더가 심볼릭 링크이면 사용할 수 없습니다.");
