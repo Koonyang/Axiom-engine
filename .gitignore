@@ -1,5 +1,11 @@
 build/
 .gradle/
-data/temp/*
 logs/
 *.log
+.env
+.env.*
+!.env.example
+data/input/*
+!data/input/README.txt
+data/output/*
+!data/output/README.txt
