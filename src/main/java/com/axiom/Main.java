@@ -4,6 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.*;
 import java.io.*;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -22,6 +26,14 @@ public final class Main {
     private static final Path OUTPUT = ROOT.resolve("data/output").normalize();
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && "--http".equals(args[0])) {
+            runHttp();
+            return;
+        }
+        runStdio();
+    }
+
+    private static void runStdio() throws Exception {
         Files.createDirectories(INPUT);
         Files.createDirectories(OUTPUT);
         try (BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -54,6 +66,117 @@ public final class Main {
             }
         } finally {
             JOBS.shutdownNow();
+        }
+    }
+
+    private static void runHttp() throws IOException {
+        String token = System.getenv("AXIOM_API_TOKEN");
+        if (token == null || token.isBlank()) {
+            throw new IllegalStateException("AXIOM_API_TOKEN 환경 변수를 설정해야 HTTP 서버를 시작할 수 있습니다.");
+        }
+        int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
+        Files.createDirectories(INPUT);
+        Files.createDirectories(OUTPUT);
+        HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
+        server.createContext("/mcp", exchange -> handleHttp(exchange, token));
+        server.setExecutor(Executors.newFixedThreadPool(4));
+        server.start();
+        System.err.println("Axiom Engine MCP HTTP server listening on port " + port + " at /mcp");
+    }
+
+    private static void handleHttp(HttpExchange exchange, String token) throws IOException {
+        try {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                exchange.getResponseHeaders().set("Allow", "POST");
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+
+            String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+            String expected = "Bearer " + token;
+            if (authorization == null || !MessageDigest.isEqual(
+                    expected.getBytes(StandardCharsets.UTF_8),
+                    authorization.getBytes(StandardCharsets.UTF_8))) {
+                exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+                exchange.sendResponseHeaders(401, -1);
+                return;
+            }
+
+            String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+            if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+                exchange.sendResponseHeaders(415, -1);
+                return;
+            }
+
+            byte[] body;
+            try (InputStream input = exchange.getRequestBody()) {
+                body = input.readNBytes(1_048_577);
+            }
+            if (body.length > 1_048_576) {
+                exchange.sendResponseHeaders(413, -1);
+                return;
+            }
+
+            JsonNode request;
+            try {
+                request = JSON.readTree(body);
+            } catch (Exception e) {
+                sendHttpJson(exchange, errorResponse(NullNode.getInstance(), -32700, "Parse error"));
+                return;
+            }
+            if (request == null || !request.isObject()
+                    || !"2.0".equals(request.path("jsonrpc").asText())
+                    || !request.path("method").isTextual()) {
+                sendHttpJson(exchange, errorResponse(
+                    request != null && request.isObject() ? request.path("id") : NullNode.getInstance(),
+                    -32600, "Invalid Request"));
+                return;
+            }
+
+            JsonNode id = request.get("id");
+            if (id == null || id.isNull()) {
+                try {
+                    handle(request.path("method").asText(), request.path("params"));
+                    exchange.sendResponseHeaders(202, -1);
+                } catch (Exception e) {
+                    exchange.sendResponseHeaders(202, -1);
+                }
+                return;
+            }
+
+            ObjectNode response;
+            try {
+                JsonNode result = handle(request.path("method").asText(), request.path("params"));
+                response = JSON.createObjectNode();
+                response.put("jsonrpc", "2.0");
+                response.set("id", id);
+                response.set("result", result == null ? JSON.createObjectNode() : result);
+            } catch (Exception e) {
+                response = errorResponse(id, -32602, safeMessage(e));
+            }
+            sendHttpJson(exchange, response);
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private static ObjectNode errorResponse(JsonNode id, int code, String message) {
+        ObjectNode response = JSON.createObjectNode();
+        response.put("jsonrpc", "2.0");
+        response.set("id", id == null ? NullNode.getInstance() : id);
+        ObjectNode error = response.putObject("error");
+        error.put("code", code);
+        error.put("message", message);
+        return response;
+    }
+
+    private static void sendHttpJson(HttpExchange exchange, JsonNode response) throws IOException {
+        byte[] bytes = JSON.writeValueAsBytes(response);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.sendResponseHeaders(200, bytes.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(bytes);
         }
     }
 
