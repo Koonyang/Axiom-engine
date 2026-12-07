@@ -7,6 +7,11 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import com.sun.net.httpserver.HttpServer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -48,4 +53,37 @@ class PlaceholderTest {
         String text = call.path("result").path("content").get(0).path("text").asText();
         assertEquals(42.0, JSON.readTree(text).path("result").asDouble());
     }
+
+    @Test
+    void servesAuthenticatedMcpOverHttp() throws Exception {
+        HttpServer server = Main.createHttpServer("test-secret", 0);
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            HttpClient client = HttpClient.newHttpClient();
+            String payload = """
+                {"jsonrpc":"2.0","id":9,"method":"initialize","params":{}}
+                """;
+
+            HttpRequest unauthorized = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(payload))
+                .build();
+            assertEquals(401, client.send(unauthorized, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            HttpRequest authorized = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+                .header("Authorization", "Bearer test-secret")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(payload))
+                .build();
+            HttpResponse<String> response = client.send(authorized, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            assertEquals("axiom-engine", JSON.readTree(response.body())
+                .path("result").path("serverInfo").path("name").asText());
+        } finally {
+            server.stop(0);
+        }
+    }
+
 }
