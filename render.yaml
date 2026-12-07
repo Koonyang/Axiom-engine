@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: axiom-engine
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    autoDeploy: true
+    envVars:
+      - key: AXIOM_API_TOKEN
+        generateValue: true
