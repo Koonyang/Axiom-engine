@@ -1,0 +1,53 @@
+# Axiom Engine (starter)
+
+Java 기반 MCP 연산 서버의 초기 실행 골격입니다.
+
+## 포함 기능
+- MCP JSON-RPC over STDIO
+- 기본 수학 연산 및 행렬 곱셈
+- CSV 숫자 열 요약 통계와 행 필터링
+- 입력 파일을 출력 폴더로 복사
+- 비동기 계산 작업 등록·조회·취소
+- 임의 코드 실행은 보안 검증 전까지 비활성화
+
+## 요구 환경
+- JDK 21 이상
+- 최초 빌드 시 인터넷 연결(Gradle 의존성 다운로드)
+- Gradle 8.7 이상
+
+## 빌드 및 실행
+프로젝트 폴더에서 실행합니다.
+
+~~~bash
+gradle clean test jar
+java -jar build/libs/axiom-engine-0.1.0.jar
+~~~
+
+이 프로젝트는 런타임 의존성을 포함하는 fat JAR를 생성합니다. 서버는 STDIO를 사용하므로 stdout에는 MCP JSON-RPC 메시지만 출력합니다. 종료는 Ctrl+C입니다.
+
+## Claude Code 연결 예시
+~~~bash
+claude mcp add --transport stdio axiom -- java -jar "/absolute/path/axiom-engine/build/libs/axiom-engine-0.1.0.jar"
+~~~
+
+Claude Code에서 \`/mcp\` 명령으로 연결을 확인합니다.
+
+## 데이터 파일
+분석할 CSV는 \`data/input/\`에 넣고 파일명만 도구에 전달합니다. 결과 파일은 \`data/output/\`에 생성됩니다.
+
+## MCP 도구
+- \`calculate\`: add, subtract, multiply, divide, power, modulo
+- \`matrix_operation\`: 행렬 곱셈
+- \`analyze_dataset\`: CSV 숫자 열 요약 통계
+- \`filter_dataset\`: CSV 행 필터링
+- \`transform_file\`: 입력 파일 복사
+- \`submit_batch\`: 비동기 계산 작업 등록
+- \`get_task_status\`, \`get_task_result\`, \`cancel_task\`
+- \`execute_code\`: 보안 실행기가 추가되기 전까지 비활성화
+
+## 현재 제한 및 보안
+이것은 1차 MVP입니다. CSV 파서는 따옴표 안의 쉼표·줄바꿈을 처리하는 완전한 RFC 4180 파서가 아닙니다. 초기 데이터 분석용으로만 사용하세요.
+
+코드 실행은 호스트 JVM에서 수행하지 않습니다. Docker 샌드박스, 리소스 제한, 읽기 전용 파일시스템, 비특권 사용자, 네트워크 차단, 임시 작업 디렉터리 및 시간 제한을 검증한 뒤 별도 모듈로 구현해야 합니다.
+
+현재 MCP 프로토콜 메시지는 직접 JSON-RPC로 처리하는 최소 구현이며 공식 MCP SDK를 사용하지 않습니다. 실제 배포 전 SDK 기반 구현 및 프로토콜 적합성 테스트가 필요합니다. 현재 전송 방식은 STDIO이므로 원격 ChatGPT 연결을 위한 HTTP 전송은 아직 포함되지 않았습니다.
