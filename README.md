@@ -78,3 +78,21 @@ Send JSON-RPC POST requests to `http://HOST:8080/mcp` with:
 - `Accept: application/json`
 
 Do not expose this plain-HTTP listener directly to the public internet. Put it behind a TLS reverse proxy or a trusted private network. Store the token in the hosting provider's secret manager, never in Git. This first HTTP transport is stateless and returns JSON responses; server-initiated notifications and SSE streaming are not implemented yet. It is suitable for initial private integration testing, not a hardened public multi-tenant service.
+
+
+## Docker deployment image
+
+Build the image:
+~~~bash
+docker build -t axiom-engine .
+~~~
+
+Run it with a long random bearer token and a persistent data volume:
+~~~bash
+docker run --rm -p 8080:8080 \\
+  -e AXIOM_API_TOKEN="replace-with-a-long-random-secret" \\
+  -v axiom-data:/app/data \\
+  axiom-engine
+~~~
+
+The container runs as an unprivileged user. Keep the token in your hosting provider's secret manager and terminate HTTPS at the provider's TLS proxy. The container image does not make arbitrary code execution available; \`execute_code\` remains disabled.
