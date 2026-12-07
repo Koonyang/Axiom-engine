@@ -77,11 +77,21 @@ public final class Main {
         int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
         Files.createDirectories(INPUT);
         Files.createDirectories(OUTPUT);
-        HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
-        server.createContext("/mcp", exchange -> handleHttp(exchange, token));
-        server.setExecutor(Executors.newFixedThreadPool(4));
+        HttpServer server = createHttpServer(token, port);
         server.start();
         System.err.println("Axiom Engine MCP HTTP server listening on port " + port + " at /mcp");
+    }
+
+    static HttpServer createHttpServer(String token, int port) throws IOException {
+        if (token == null || token.isBlank()) throw new IllegalArgumentException("HTTP bearer token is required.");
+        HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
+        server.createContext("/mcp", exchange -> handleHttp(exchange, token));
+        server.setExecutor(Executors.newCachedThreadPool(task -> {
+            Thread thread = new Thread(task, "axiom-http");
+            thread.setDaemon(true);
+            return thread;
+        }));
+        return server;
     }
 
     private static void handleHttp(HttpExchange exchange, String token) throws IOException {
