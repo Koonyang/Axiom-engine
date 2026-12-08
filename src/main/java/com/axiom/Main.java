@@ -341,6 +341,7 @@ public final class Main {
             for (int j = 0; j < n; j++) {
                 double s = 0;
                 for (int q = 0; q < k; q++) s += x[i][q] * y[q][j];
+                if (!Double.isFinite(s)) throw new IllegalArgumentException("행렬 계산 결과가 유효한 숫자 범위를 벗어났습니다.");
                 row.add(s);
             }
         }
@@ -351,14 +352,18 @@ public final class Main {
     }
 
     private static double[][] readMatrix(JsonNode n) {
-        if (!n.isArray()) throw new IllegalArgumentException("행렬은 배열이어야 합니다.");
+        if (!n.isArray() || n.isEmpty() || n.size() > 128)
+            throw new IllegalArgumentException("행렬은 1~128개 행으로 제한됩니다.");
         double[][] m = new double[n.size()][];
         for (int i = 0; i < n.size(); i++) {
             JsonNode row = n.get(i);
             if (!row.isArray()) throw new IllegalArgumentException("행은 배열이어야 합니다.");
+            if (row.isEmpty() || row.size() > 128 || (long) n.size() * row.size() > 16_384)
+                throw new IllegalArgumentException("행렬은 최대 128x128 크기로 제한됩니다.");
             m[i] = new double[row.size()];
             for (int j = 0; j < row.size(); j++) {
-                if (!row.get(j).isNumber()) throw new IllegalArgumentException("행렬 원소는 숫자여야 합니다.");
+                if (!row.get(j).isNumber() || !Double.isFinite(row.get(j).asDouble()))
+                    throw new IllegalArgumentException("행렬 원소는 유한한 숫자여야 합니다.");
                 m[i][j] = row.get(j).asDouble();
             }
         }
