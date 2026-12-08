@@ -85,6 +85,22 @@ public final class Main {
     static HttpServer createHttpServer(String token, int port) throws IOException {
         if (token == null || token.isBlank()) throw new IllegalArgumentException("HTTP bearer token is required.");
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
+        server.createContext("/health", exchange -> {
+            try {
+                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                    exchange.getResponseHeaders().set("Allow", "GET");
+                    exchange.sendResponseHeaders(405, -1);
+                    return;
+                }
+                byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+                exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                exchange.sendResponseHeaders(200, body.length);
+                try (OutputStream output = exchange.getResponseBody()) { output.write(body); }
+            } finally {
+                exchange.close();
+            }
+        });
         server.createContext("/mcp", exchange -> handleHttp(exchange, token));
         server.setExecutor(Executors.newCachedThreadPool(task -> {
             Thread thread = new Thread(task, "axiom-http");
