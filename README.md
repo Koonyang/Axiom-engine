@@ -55,6 +55,8 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 
 ## Remote MCP over HTTP (stateless)
 
+The server also exposes an unauthenticated `GET /health` endpoint for hosting-provider health checks. It returns only `ok` and does not expose configuration or secrets.
+
 The server also supports a stateless JSON-response MCP endpoint at `POST /mcp`.
 It requires a bearer token, requires both `application/json` and `text/event-stream` in the `Accept` header, and limits request bodies to 1 MiB. Requests carrying an `Origin` header are rejected unless that exact origin is configured in `AXIOM_ALLOWED_ORIGIN` (browser-origin protection).
 
