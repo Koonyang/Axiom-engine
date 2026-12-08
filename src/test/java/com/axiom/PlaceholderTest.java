@@ -7,6 +7,9 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -52,6 +55,56 @@ class PlaceholderTest {
         assertFalse(call.has("error"));
         String text = call.path("result").path("content").get(0).path("text").asText();
         assertEquals(42.0, JSON.readTree(text).path("result").asDouble());
+    }
+
+
+    @Test
+    void parsesQuotedCsvFieldsAndMultilineRecords() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-test-", ".csv");
+        try {
+            Files.writeString(csv,
+                "name,score,note\n\"Ada, Lovelace\",10,\"first line\nsecond line\"\nBob,5,plain\n",
+                StandardCharsets.UTF_8);
+            JsonNode args = JSON.createObjectNode().put("file", csv.getFileName().toString());
+            Method analyze = Main.class.getDeclaredMethod("analyze", JsonNode.class);
+            analyze.setAccessible(true);
+            JsonNode result = (JsonNode) analyze.invoke(null, args);
+            assertEquals(2, result.path("rows").asInt());
+            JsonNode score = result.path("numeric_columns").get(0);
+            assertEquals("score", score.path("column").asText());
+            assertEquals(7.5, score.path("mean").asDouble());
+        } finally {
+            Files.deleteIfExists(csv);
+        }
+    }
+
+    @Test
+    void filtersCsvWithoutBreakingQuotedCommas() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-filter-", ".csv");
+        Path output = null;
+        try {
+            Files.writeString(csv, "name,score\n\"Ada, Lovelace\",10\nBob,5\n", StandardCharsets.UTF_8);
+            JsonNode args = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString())
+                .put("column", "score")
+                .put("operator", "gt")
+                .put("value", "7");
+            Method filter = Main.class.getDeclaredMethod("filter", JsonNode.class);
+            filter.setAccessible(true);
+            JsonNode result = (JsonNode) filter.invoke(null, args);
+            assertEquals(1, result.path("rows_kept").asInt());
+            output = Path.of(result.path("output_file").asText());
+            String contents = Files.readString(output, StandardCharsets.UTF_8);
+            assertTrue(contents.contains("\"Ada, Lovelace\""));
+            assertFalse(contents.contains("Bob"));
+        } finally {
+            Files.deleteIfExists(csv);
+            if (output != null) Files.deleteIfExists(output);
+        }
     }
 
     @Test
