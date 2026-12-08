@@ -184,7 +184,11 @@ class PlaceholderTest {
         Method acknowledge = Main.class.getDeclaredMethod("acknowledge", JsonNode.class);
         acknowledge.setAccessible(true);
         assertTrue(((JsonNode) acknowledge.invoke(null, taskArgs)).path("acknowledged").asBoolean());
-        assertThrows(IllegalArgumentException.class, () -> result.invoke(null, taskArgs));
+        var tasksField = Main.class.getDeclaredField("TASKS");
+        tasksField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, ?> tasks = (Map<String, ?>) tasksField.get(null);
+        assertFalse(tasks.containsKey(taskId));
     }
 
 }
