@@ -102,6 +102,24 @@ public final class Main {
                 return;
             }
 
+            // Streamable HTTP security: reject browser origins unless explicitly allowlisted.
+            String origin = exchange.getRequestHeaders().getFirst("Origin");
+            if (origin != null) {
+                String allowedOrigin = System.getenv("AXIOM_ALLOWED_ORIGIN");
+                if (allowedOrigin == null || !allowedOrigin.equals(origin)) {
+                    exchange.sendResponseHeaders(403, -1);
+                    return;
+                }
+            }
+
+            String accept = exchange.getRequestHeaders().getFirst("Accept");
+            if (accept == null
+                    || !accept.toLowerCase(Locale.ROOT).contains("application/json")
+                    || !accept.toLowerCase(Locale.ROOT).contains("text/event-stream")) {
+                exchange.sendResponseHeaders(406, -1);
+                return;
+            }
+
             String authorization = exchange.getRequestHeaders().getFirst("Authorization");
             String expected = "Bearer " + token;
             if (authorization == null || !MessageDigest.isEqual(
