@@ -19,7 +19,14 @@ import java.util.concurrent.*;
  */
 public final class Main {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final ExecutorService JOBS = Executors.newFixedThreadPool(2);
+    private static final int MAX_TRACKED_TASKS = 100;
+    private static final ThreadPoolExecutor JOBS = new ThreadPoolExecutor(
+        2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(32),
+        task -> {
+            Thread thread = new Thread(task, "axiom-job");
+            thread.setDaemon(true);
+            return thread;
+        }, new ThreadPoolExecutor.AbortPolicy());
     private static final Map<String, Future<JsonNode>> TASKS = new ConcurrentHashMap<>();
     private static final Path ROOT = Paths.get("").toAbsolutePath().normalize();
     private static final Path INPUT = ROOT.resolve("data/input").normalize();
@@ -465,9 +472,22 @@ public final class Main {
         return r;
     }
 
-    private static ObjectNode submit(JsonNode a) {
+    private static synchronized ObjectNode submit(JsonNode a) {
+        // Retain recent results, but discard completed entries when the tracking cap is reached.
+        if (TASKS.size() >= MAX_TRACKED_TASKS) {
+            TASKS.entrySet().removeIf(entry -> entry.getValue().isDone());
+        }
+        if (TASKS.size() >= MAX_TRACKED_TASKS) {
+            throw new IllegalStateException("작업 기록이 가득 찼습니다. 완료된 작업을 정리한 뒤 다시 시도하세요.");
+        }
         String id = UUID.randomUUID().toString();
-        Future<JsonNode> f = JOBS.submit(() -> calculate(a));
+        Future<JsonNode> f;
+        try {
+            JsonNode arguments = a.deepCopy();
+            f = JOBS.submit(() -> calculate(arguments));
+        } catch (RejectedExecutionException e) {
+            throw new IllegalStateException("작업 대기열이 가득 찼습니다. 잠시 후 다시 시도하세요.");
+        }
         TASKS.put(id, f);
         ObjectNode r = JSON.createObjectNode();
         r.put("success", true);
