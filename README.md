@@ -56,12 +56,14 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 ## Remote MCP over HTTP (stateless)
 
 The server also supports a stateless JSON-response MCP endpoint at `POST /mcp`.
-It requires a bearer token and limits request bodies to 1 MiB.
+It requires a bearer token, requires both `application/json` and `text/event-stream` in the `Accept` header, and limits request bodies to 1 MiB. Requests carrying an `Origin` header are rejected unless that exact origin is configured in `AXIOM_ALLOWED_ORIGIN` (browser-origin protection).
 
 Linux/macOS:
 ~~~bash
 export AXIOM_API_TOKEN="$(openssl rand -hex 32)"
 export PORT=8080
+# Optional: only if a browser-based client with this exact Origin must connect
+# export AXIOM_ALLOWED_ORIGIN="https://your-client.example"
 java -jar build/libs/axiom-engine-0.1.0.jar --http
 ~~~
 
@@ -69,13 +71,15 @@ PowerShell:
 ~~~powershell
 $env:AXIOM_API_TOKEN = "replace-with-a-long-random-secret"
 $env:PORT = "8080"
+# Optional: only if a browser-based client with this exact Origin must connect
+# $env:AXIOM_ALLOWED_ORIGIN = "https://your-client.example"
 java -jar .\build\libs\axiom-engine-0.1.0.jar --http
 ~~~
 
 Send JSON-RPC POST requests to `http://HOST:8080/mcp` with:
 - `Authorization: Bearer YOUR_TOKEN`
 - `Content-Type: application/json`
-- `Accept: application/json`
+- `Accept: application/json, text/event-stream`
 
 Do not expose this plain-HTTP listener directly to the public internet. Put it behind a TLS reverse proxy or a trusted private network. Store the token in the hosting provider's secret manager, never in Git. This first HTTP transport is stateless and returns JSON responses; server-initiated notifications and SSE streaming are not implemented yet. It is suitable for initial private integration testing, not a hardened public multi-tenant service.
 
