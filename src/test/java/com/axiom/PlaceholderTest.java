@@ -74,7 +74,7 @@ class PlaceholderTest {
             HttpRequest authorized = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
                 .header("Authorization", "Bearer test-secret")
                 .header("Content-Type", "application/json")
-                .header("Accept", "application/json")
+                .header("Accept", "application/json, text/event-stream")
                 .POST(HttpRequest.BodyPublishers.ofString(payload))
                 .build();
             HttpResponse<String> response = client.send(authorized, HttpResponse.BodyHandlers.ofString());
