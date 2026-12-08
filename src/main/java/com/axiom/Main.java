@@ -512,7 +512,10 @@ public final class Main {
         Future<JsonNode> f;
         try {
             JsonNode arguments = a.deepCopy();
-            f = JOBS.submit(() -> calculate(arguments));
+            f = JOBS.submit(() -> {
+                try { return calculate(arguments); }
+                finally { TASK_COMPLETED_AT.put(id, System.currentTimeMillis()); }
+            });
         } catch (RejectedExecutionException e) {
             throw new IllegalStateException("작업 대기열이 가득 찼습니다. 잠시 후 다시 시도하세요.");
         }
