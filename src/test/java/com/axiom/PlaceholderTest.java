@@ -82,6 +82,21 @@ class PlaceholderTest {
             assertEquals(200, response.statusCode());
             assertEquals("axiom-engine", JSON.readTree(response.body())
                 .path("result").path("serverInfo").path("name").asText());
+
+            String calculatePayload = """
+                {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"calculate","arguments":{"operation":"multiply","a":6,"b":7}}}
+                """;
+            HttpRequest calculate = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+                .header("Authorization", "Bearer test-secret")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .POST(HttpRequest.BodyPublishers.ofString(calculatePayload))
+                .build();
+            HttpResponse<String> calculateResponse = client.send(calculate, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, calculateResponse.statusCode());
+            String resultText = JSON.readTree(calculateResponse.body())
+                .path("result").path("content").get(0).path("text").asText();
+            assertEquals(42.0, JSON.readTree(resultText).path("result").asDouble());
         } finally {
             server.stop(0);
         }
