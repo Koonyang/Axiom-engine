@@ -24,6 +24,7 @@ import java.util.concurrent.*;
 public final class Main {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_TRACKED_TASKS = 100;
+    private static final long TASK_RESULT_TTL_MS = TimeUnit.MINUTES.toMillis(30);
     private static final long MAX_CSV_BYTES = 25L * 1024 * 1024;
     private static final int MAX_CSV_COLUMNS = 256;
     private static final ThreadPoolExecutor JOBS = new ThreadPoolExecutor(
@@ -34,6 +35,7 @@ public final class Main {
             return thread;
         }, new ThreadPoolExecutor.AbortPolicy());
     private static final Map<String, Future<JsonNode>> TASKS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> TASK_COMPLETED_AT = new ConcurrentHashMap<>();
     private static final Path ROOT = Paths.get("").toAbsolutePath().normalize();
     private static final Path INPUT = ROOT.resolve("data/input").normalize();
     private static final Path OUTPUT = ROOT.resolve("data/output").normalize();
@@ -267,7 +269,8 @@ public final class Main {
         addTool(tools, "execute_code", "Docker 격리 코드 실행 (초기 버전 비활성화)", schema("language", "string", "code", "string"));
         addTool(tools, "submit_batch", "비동기 계산 작업 등록", schema("operation", "string", "a", "number", "b", "number"));
         addTool(tools, "get_task_status", "작업 상태 조회", schema("task_id", "string"));
-        addTool(tools, "get_task_result", "작업 결과 조회", schema("task_id", "string"));
+        addTool(tools, "get_task_result", "작업 결과 조회 (회수 확인 전까지 재조회 가능)", schema("task_id", "string"));
+        addTool(tools, "acknowledge_task", "결과를 회수한 작업 기록 삭제", schema("task_id", "string"));
         addTool(tools, "cancel_task", "작업 취소", schema("task_id", "string"));
         return root;
     }
@@ -303,6 +306,7 @@ public final class Main {
             case "submit_batch" -> result = submit(a);
             case "get_task_status" -> result = taskStatus(a);
             case "get_task_result" -> result = taskResult(a);
+            case "acknowledge_task" -> result = acknowledge(a);
             case "cancel_task" -> result = cancel(a);
             default -> throw new IllegalArgumentException("Unknown tool: " + name);
         }
@@ -502,10 +506,7 @@ public final class Main {
     }
 
     private static synchronized ObjectNode submit(JsonNode a) {
-        // Retain recent results, but discard completed entries when the tracking cap is reached.
-        if (TASKS.size() >= MAX_TRACKED_TASKS) {
-            TASKS.entrySet().removeIf(entry -> entry.getValue().isDone());
-        }
+        cleanupExpiredTasks();
         if (TASKS.size() >= MAX_TRACKED_TASKS) {
             throw new IllegalStateException("작업 기록이 가득 찼습니다. 완료된 작업을 정리한 뒤 다시 시도하세요.");
         }
@@ -541,6 +542,33 @@ public final class Main {
         return r;
     }
 
+    private static ObjectNode acknowledge(JsonNode a) {
+        String id = requiredText(a, "task_id");
+        Future<JsonNode> f = task(a);
+        if (!f.isDone()) throw new IllegalStateException("실행 중인 작업은 확인 처리할 수 없습니다.");
+        TASKS.remove(id, f);
+        TASK_COMPLETED_AT.remove(id);
+        ObjectNode r = JSON.createObjectNode();
+        r.put("acknowledged", true);
+        r.put("task_id", id);
+        return r;
+    }
+
+    private static void cleanupExpiredTasks() {
+        long now = System.currentTimeMillis();
+        for (Map.Entry<String, Future<JsonNode>> entry : TASKS.entrySet()) {
+            String id = entry.getKey();
+            Future<JsonNode> future = entry.getValue();
+            if (future.isDone()) {
+                long completedAt = TASK_COMPLETED_AT.computeIfAbsent(id, ignored -> now);
+                if (now - completedAt >= TASK_RESULT_TTL_MS) {
+                    TASKS.remove(id, future);
+                    TASK_COMPLETED_AT.remove(id);
+                }
+            }
+        }
+    }
+
     private static ObjectNode cancel(JsonNode a) {
         Future<JsonNode> f = task(a);
         ObjectNode r = JSON.createObjectNode();
@@ -549,6 +577,7 @@ public final class Main {
     }
 
     private static Future<JsonNode> task(JsonNode a) {
+        cleanupExpiredTasks();
         String id = requiredText(a, "task_id");
         Future<JsonNode> f = TASKS.get(id);
         if (f == null) throw new IllegalArgumentException("작업을 찾을 수 없습니다.");
