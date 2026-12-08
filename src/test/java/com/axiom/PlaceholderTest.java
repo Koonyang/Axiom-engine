@@ -160,4 +160,31 @@ class PlaceholderTest {
         }
     }
 
+    @Test
+    void keepsTaskResultUntilAcknowledgedThenDeletesIt() throws Exception {
+        JsonNode args = JSON.createObjectNode()
+            .put("operation", "multiply").put("a", 6).put("b", 7);
+        Method submit = Main.class.getDeclaredMethod("submit", JsonNode.class);
+        submit.setAccessible(true);
+        JsonNode submitted = (JsonNode) submit.invoke(null, args);
+        String taskId = submitted.path("task_id").asText();
+        JsonNode taskArgs = JSON.createObjectNode().put("task_id", taskId);
+        Method status = Main.class.getDeclaredMethod("taskStatus", JsonNode.class);
+        status.setAccessible(true);
+        long deadline = System.currentTimeMillis() + 3000;
+        while (!"completed".equals(((JsonNode) status.invoke(null, taskArgs)).path("status").asText())
+                && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        Method result = Main.class.getDeclaredMethod("taskResult", JsonNode.class);
+        result.setAccessible(true);
+        assertEquals(42.0, ((JsonNode) result.invoke(null, taskArgs)).path("result").path("result").asDouble());
+        assertEquals(42.0, ((JsonNode) result.invoke(null, taskArgs)).path("result").path("result").asDouble());
+
+        Method acknowledge = Main.class.getDeclaredMethod("acknowledge", JsonNode.class);
+        acknowledge.setAccessible(true);
+        assertTrue(((JsonNode) acknowledge.invoke(null, taskArgs)).path("acknowledged").asBoolean());
+        assertThrows(IllegalArgumentException.class, () -> result.invoke(null, taskArgs));
+    }
+
 }
