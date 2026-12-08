@@ -67,6 +67,7 @@ class PlaceholderTest {
 
             HttpRequest unauthorized = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
                 .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
                 .POST(HttpRequest.BodyPublishers.ofString(payload))
                 .build();
             assertEquals(401, client.send(unauthorized, HttpResponse.BodyHandlers.ofString()).statusCode());
