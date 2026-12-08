@@ -79,8 +79,6 @@ public final class Main {
                 out.newLine();
                 out.flush();
             }
-        } finally {
-            JOBS.shutdownNow();
         }
     }
 
