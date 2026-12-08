@@ -61,6 +61,11 @@ class PlaceholderTest {
         try {
             int port = server.getAddress().getPort();
             HttpClient client = HttpClient.newHttpClient();
+            HttpRequest health = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health"))
+                .GET().build();
+            HttpResponse<String> healthResponse = client.send(health, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, healthResponse.statusCode());
+            assertEquals("ok", healthResponse.body());
             String payload = """
                 {"jsonrpc":"2.0","id":9,"method":"initialize","params":{}}
                 """;
