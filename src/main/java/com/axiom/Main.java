@@ -3,6 +3,10 @@ package com.axiom;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.*;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVPrinter;
+import org.apache.commons.csv.CSVRecord;
 import java.io.*;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -20,6 +24,8 @@ import java.util.concurrent.*;
 public final class Main {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_TRACKED_TASKS = 100;
+    private static final long MAX_CSV_BYTES = 25L * 1024 * 1024;
+    private static final int MAX_CSV_COLUMNS = 256;
     private static final ThreadPoolExecutor JOBS = new ThreadPoolExecutor(
         2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(32),
         task -> {
@@ -372,22 +378,23 @@ public final class Main {
 
     private static ObjectNode analyze(JsonNode a) throws IOException {
         Path f = inputFile(requiredText(a, "file"));
-        try (BufferedReader br = Files.newBufferedReader(f, StandardCharsets.UTF_8)) {
-            String header = br.readLine();
-            if (header == null) throw new IllegalArgumentException("빈 CSV 파일입니다.");
-            String[] cols = header.split(",", -1);
-            double[] sum = new double[cols.length], min = new double[cols.length], max = new double[cols.length];
-            long[] count = new long[cols.length];
+        requireCsvSize(f);
+        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        try (Reader reader = Files.newBufferedReader(f, StandardCharsets.UTF_8);
+             CSVParser parser = format.parse(reader)) {
+            List<String> cols = parser.getHeaderNames();
+            validateCsvHeaders(cols);
+            double[] sum = new double[cols.size()], min = new double[cols.size()], max = new double[cols.size()];
+            long[] count = new long[cols.size()];
             Arrays.fill(min, Double.POSITIVE_INFINITY);
             Arrays.fill(max, Double.NEGATIVE_INFINITY);
             long rows = 0;
-            String line;
-            while ((line = br.readLine()) != null) {
-                String[] cells = line.split(",", -1);
+            for (CSVRecord record : parser) {
                 rows++;
-                for (int i = 0; i < Math.min(cells.length, cols.length); i++) {
+                for (int i = 0; i < Math.min(record.size(), cols.size()); i++) {
                     try {
-                        double v = Double.parseDouble(cells[i].trim());
+                        double v = Double.parseDouble(record.get(i).trim());
+                        if (!Double.isFinite(v)) continue;
                         sum[i] += v;
                         min[i] = Math.min(min[i], v);
                         max[i] = Math.max(max[i], v);
@@ -399,9 +406,9 @@ public final class Main {
             r.put("success", true);
             r.put("rows", rows);
             ArrayNode stats = r.putArray("numeric_columns");
-            for (int i = 0; i < cols.length; i++) if (count[i] > 0) {
+            for (int i = 0; i < cols.size(); i++) if (count[i] > 0) {
                 ObjectNode s = stats.addObject();
-                s.put("column", cols[i]);
+                s.put("column", cols.get(i));
                 s.put("count", count[i]);
                 s.put("mean", sum[i] / count[i]);
                 s.put("min", min[i]);
@@ -413,33 +420,50 @@ public final class Main {
 
     private static ObjectNode filter(JsonNode a) throws IOException {
         Path in = inputFile(requiredText(a, "file"));
+        requireCsvSize(in);
         String col = requiredText(a, "column"), op = requiredText(a, "operator"), value = requiredText(a, "value");
-        Path out = outputFile("filtered-" + System.currentTimeMillis() + ".csv");
-        try (BufferedReader br = Files.newBufferedReader(in, StandardCharsets.UTF_8);
-             BufferedWriter bw = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
-            String h = br.readLine();
-            if (h == null) throw new IllegalArgumentException("빈 CSV 파일입니다.");
-            String[] headers = h.split(",", -1);
-            int idx = Arrays.asList(headers).indexOf(col);
+        Path out = outputFile("filtered-" + UUID.randomUUID() + ".csv");
+        CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        try (Reader reader = Files.newBufferedReader(in, StandardCharsets.UTF_8);
+             CSVParser parser = inputFormat.parse(reader);
+             Writer writer = Files.newBufferedWriter(out, StandardCharsets.UTF_8);
+             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+            List<String> headers = parser.getHeaderNames();
+            validateCsvHeaders(headers);
+            int idx = headers.indexOf(col);
             if (idx < 0) throw new IllegalArgumentException("열을 찾을 수 없습니다: " + col);
-            bw.write(h);
-            bw.newLine();
+            printer.printRecord(headers);
             long kept = 0;
-            String line;
-            while ((line = br.readLine()) != null) {
-                String[] c = line.split(",", -1);
-                if (idx >= c.length) continue;
-                if (compare(c[idx].trim(), op, value)) {
-                    bw.write(line);
-                    bw.newLine();
+            for (CSVRecord record : parser) {
+                if (idx < record.size() && compare(record.get(idx).trim(), op, value)) {
+                    printer.printRecord(record);
                     kept++;
                 }
             }
+            printer.flush();
             ObjectNode r = JSON.createObjectNode();
             r.put("success", true);
             r.put("output_file", ROOT.relativize(out).toString());
             r.put("rows_kept", kept);
             return r;
+        }
+    }
+
+    private static void requireCsvSize(Path file) throws IOException {
+        long size = Files.size(file);
+        if (size > MAX_CSV_BYTES) {
+            throw new IllegalArgumentException("CSV 파일은 25 MiB 이하만 처리할 수 있습니다.");
+        }
+    }
+
+    private static void validateCsvHeaders(List<String> headers) {
+        if (headers.isEmpty() || headers.size() > MAX_CSV_COLUMNS) {
+            throw new IllegalArgumentException("CSV 열 수는 1~256개로 제한됩니다.");
+        }
+        for (String header : headers) {
+            if (header == null || header.isBlank()) {
+                throw new IllegalArgumentException("CSV 헤더 이름은 비어 있을 수 없습니다.");
+            }
         }
     }
 
