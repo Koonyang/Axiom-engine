@@ -15,7 +15,7 @@ import java.util.concurrent.*;
 
 public final class SandboxWorker {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final int MAX_REQUEST_BYTES = 70 * 1024;
+    private static final int MAX_REQUEST_BYTES = 400 * 1024;
     private static final int MAX_OUTPUT_BYTES = 64 * 1024;
 
     private SandboxWorker() { }
@@ -81,7 +81,7 @@ public final class SandboxWorker {
             }
             String code = request.path("code").asText("");
             int timeout = request.path("timeout_seconds").asInt(10);
-            if (code.isBlank() || code.length() > 65536 || timeout < 1 || timeout > 30) {
+            if (code.isBlank() || code.getBytes(StandardCharsets.UTF_8).length > 65536 || timeout < 1 || timeout > 30) {
                 sendJson(exchange, 400, error("Invalid code or timeout.")); return;
             }
             sendJson(exchange, 200, runJava(code, timeout));
