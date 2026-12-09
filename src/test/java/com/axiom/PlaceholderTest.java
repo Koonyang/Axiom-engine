@@ -115,7 +115,7 @@ class PlaceholderTest {
         Path csv = Files.createTempFile(inputDir, "csv-group-", ".csv");
         try {
             Files.writeString(csv,
-                "team,score\\nred,10\\nblue,4\\nred,6\\nblue,8\\n",
+                "team,score\nred,10\nblue,4\nred,6\nblue,8\n",
                 StandardCharsets.UTF_8);
             JsonNode args = JSON.createObjectNode()
                 .put("file", csv.getFileName().toString())
