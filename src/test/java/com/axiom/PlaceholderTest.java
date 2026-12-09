@@ -416,6 +416,55 @@ class PlaceholderTest {
     }
 
     @Test
+    void mainForwardsAuthenticatedRequestsToSandboxWorkerAndHandlesFailures() throws Exception {
+        String token = "worker-integration-test-token-at-least-32";
+        HttpServer worker = HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        worker.createContext("/execute", exchange -> {
+            try {
+                assertEquals("Bearer " + token, exchange.getRequestHeaders().getFirst("Authorization"));
+                JsonNode request = JSON.readTree(exchange.getRequestBody());
+                assertEquals("java", request.path("language").asText());
+                assertEquals("public class Main {}", request.path("code").asText());
+                byte[] response = "{\\"success\\":true,\\"stdout\\":\\"ok\\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            } finally { exchange.close(); }
+        });
+        worker.start();
+        try {
+            URI endpoint = URI.create("http://127.0.0.1:" + worker.getAddress().getPort() + "/execute");
+            ObjectNode payload = JSON.createObjectNode().put("language", "java")
+                .put("code", "public class Main {}").put("timeout_seconds", 1);
+            ObjectNode result = Main.sendSandboxRequest(endpoint, token, payload, 1);
+            assertTrue(result.path("success").asBoolean());
+            assertEquals("ok", result.path("stdout").asText());
+        } finally { worker.stop(0); }
+
+        HttpServer unavailableStatus = HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        unavailableStatus.createContext("/execute", exchange -> {
+            try { exchange.sendResponseHeaders(503, -1); } finally { exchange.close(); }
+        });
+        unavailableStatus.start();
+        try {
+            URI endpoint = URI.create("http://127.0.0.1:" + unavailableStatus.getAddress().getPort() + "/execute");
+            ObjectNode payload = JSON.createObjectNode().put("language", "java").put("code", "class Main {}");
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> Main.sendSandboxRequest(endpoint, token, payload, 1));
+            assertTrue(error.getMessage().contains("HTTP 503"));
+        } finally { unavailableStatus.stop(0); }
+
+        try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
+            URI closedEndpoint = URI.create("http://127.0.0.1:" + socket.getLocalPort() + "/execute");
+            socket.close();
+            ObjectNode payload = JSON.createObjectNode().put("language", "java").put("code", "class Main {}");
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> Main.sendSandboxRequest(closedEndpoint, token, payload, 1));
+            assertTrue(error.getMessage().contains("연결할 수 없습니다"));
+        }
+    }
+
+    @Test
     void sandboxWorkerRejectsWeakTokens() {
         assertThrows(IllegalArgumentException.class, () -> SandboxWorker.createServer("weak", 0));
     }
