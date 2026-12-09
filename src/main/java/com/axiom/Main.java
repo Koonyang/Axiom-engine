@@ -267,7 +267,7 @@ public final class Main {
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
         addTool(tools, "filter_dataset", "CSV 행 필터링", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
         addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
-        addTool(tools, "execute_code", "Docker 격리 코드 실행 (초기 버전 비활성화)", schema("language", "string", "code", "string"));
+        addTool(tools, "execute_code", "Docker 격리 환경에서 Java 코드 실행 (명시적 활성화 필요)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
         ObjectNode batchSchema = JSON.createObjectNode();
         batchSchema.put("type", "object");
         ObjectNode batchProps = batchSchema.putObject("properties");
@@ -314,8 +314,7 @@ public final class Main {
             case "sort_dataset" -> result = sortDataset(a);
             case "filter_dataset" -> result = filter(a);
             case "transform_file" -> result = transform(a);
-            case "execute_code" -> throw new UnsupportedOperationException(
-                "Code execution is intentionally disabled in this starter build. Add and security-test the Docker runner before enabling it.");
+            case "execute_code" -> result = executeCode(a);
             case "submit_batch" -> result = submit(a);
             case "get_task_status" -> result = taskStatus(a);
             case "get_task_result" -> result = taskResult(a);
@@ -330,6 +329,71 @@ public final class Main {
         item.put("text", JSON.writeValueAsString(result));
         wrapped.put("isError", false);
         return wrapped;
+    }
+
+
+    private static ObjectNode executeCode(JsonNode a) throws Exception {
+        if (!"true".equalsIgnoreCase(System.getenv("AXIOM_SANDBOX_ENABLED"))) {
+            throw new UnsupportedOperationException("코드 실행은 기본 비활성화 상태입니다. Docker 샌드박스를 검증한 뒤 AXIOM_SANDBOX_ENABLED=true로 명시적으로 활성화하세요.");
+        }
+        String language = requiredText(a, "language");
+        if (!"java".equalsIgnoreCase(language)) throw new IllegalArgumentException("현재 지원 언어는 java뿐입니다.");
+        String code = requiredText(a, "code");
+        if (code.length() > 65536) throw new IllegalArgumentException("코드는 64 KiB 이하만 허용됩니다.");
+        int timeout = a.path("timeout_seconds").asInt(10);
+        if (timeout < 1 || timeout > 30) throw new IllegalArgumentException("timeout_seconds는 1~30 사이여야 합니다.");
+        String image = System.getenv().getOrDefault("AXIOM_SANDBOX_IMAGE", "axiom-java-sandbox:latest");
+        if (!image.matches("[a-zA-Z0-9._/:@-]{1,200}")) throw new IllegalArgumentException("샌드박스 이미지 이름이 유효하지 않습니다.");
+
+        Path work = Files.createTempDirectory("axiom-sandbox-");
+        try {
+            Files.writeString(work.resolve("Main.java"), code, StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            Path stdout = work.resolve("stdout.txt"), stderr = work.resolve("stderr.txt");
+            List<String> command = List.of(
+                "docker", "run", "--rm", "--network=none", "--memory=128m", "--memory-swap=128m",
+                "--cpus=0.5", "--pids-limit=32", "--read-only", "--cap-drop=ALL",
+                "--security-opt=no-new-privileges", "--user=10001:10001",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
+                "--mount", "type=bind,src=" + work.toAbsolutePath() + ",dst=/workspace",
+                "--workdir", "/workspace", image,
+                "sh", "-c", "javac -proc:none Main.java && java -Xms16m -Xmx64m Main"
+            );
+            Process process;
+            try {
+                process = new ProcessBuilder(command)
+                    .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start();
+            } catch (IOException e) {
+                throw new IllegalStateException("Docker CLI 또는 Docker daemon에 접근할 수 없습니다. 샌드박스 실행 환경을 확인하세요.", e);
+            }
+            boolean finished = process.waitFor(timeout, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
+            }
+            ObjectNode result = JSON.createObjectNode();
+            result.put("success", finished && process.exitValue() == 0);
+            result.put("timed_out", !finished);
+            if (finished) result.put("exit_code", process.exitValue());
+            result.put("stdout", readBoundedText(stdout, 65536));
+            result.put("stderr", readBoundedText(stderr, 65536));
+            return result;
+        } finally {
+            try (var paths = Files.walk(work)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                    try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+                });
+            }
+        }
+    }
+
+    private static String readBoundedText(Path file, int maxBytes) throws IOException {
+        if (!Files.exists(file)) return "";
+        try (InputStream input = Files.newInputStream(file)) {
+            byte[] bytes = input.readNBytes(maxBytes);
+            String value = new String(bytes, StandardCharsets.UTF_8);
+            return Files.size(file) > maxBytes ? value + "\\n[output truncated]" : value;
+        }
     }
 
     private static void checkCancellation() {
