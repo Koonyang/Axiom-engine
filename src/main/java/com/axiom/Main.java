@@ -264,6 +264,7 @@ public final class Main {
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
         addTool(tools, "group_dataset", "CSV 그룹별 집계 (count, sum, mean, min, max)", schema("file", "string", "group_column", "string", "numeric_column", "string", "operation", "string"));
         addTool(tools, "read_dataset_chunk", "CSV 데이터를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
+        addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
         addTool(tools, "filter_dataset", "CSV 행 필터링", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
         addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
         addTool(tools, "execute_code", "Docker 격리 코드 실행 (초기 버전 비활성화)", schema("language", "string", "code", "string"));
@@ -301,6 +302,7 @@ public final class Main {
             case "analyze_dataset" -> result = analyze(a);
             case "group_dataset" -> result = groupDataset(a);
             case "read_dataset_chunk" -> result = readDatasetChunk(a);
+            case "sort_dataset" -> result = sortDataset(a);
             case "filter_dataset" -> result = filter(a);
             case "transform_file" -> result = transform(a);
             case "execute_code" -> throw new UnsupportedOperationException(
@@ -592,6 +594,75 @@ public final class Main {
             r.put("rows_kept", kept);
             return r;
         }
+    }
+
+
+    private static ObjectNode sortDataset(JsonNode a) throws IOException {
+        Path input = inputFile(requiredText(a, "file"));
+        requireCsvSize(input);
+        String column = requiredText(a, "column");
+        String sortType = requiredText(a, "sort_type").toLowerCase(Locale.ROOT);
+        String order = requiredText(a, "order").toLowerCase(Locale.ROOT);
+        if (!Set.of("text", "numeric").contains(sortType))
+            throw new IllegalArgumentException("sort_type은 text 또는 numeric이어야 합니다.");
+        if (!Set.of("asc", "desc").contains(order))
+            throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
+
+        CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        List<String[]> rows = new ArrayList<>();
+        List<String> headers;
+        int columnIndex;
+        try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
+             CSVParser parser = inputFormat.parse(reader)) {
+            headers = parser.getHeaderNames();
+            validateCsvHeaders(headers);
+            columnIndex = headers.indexOf(column);
+            if (columnIndex < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
+            for (CSVRecord record : parser) {
+                String[] row = new String[headers.size()];
+                for (int i = 0; i < headers.size(); i++) row[i] = i < record.size() ? record.get(i) : "";
+                rows.add(row);
+            }
+        }
+
+        Comparator<String[]> comparator;
+        if ("numeric".equals(sortType)) {
+            double[] values = new double[rows.size()];
+            for (int i = 0; i < rows.size(); i++) {
+                String value = rows.get(i)[columnIndex].trim();
+                try {
+                    values[i] = Double.parseDouble(value);
+                    if (!Double.isFinite(values[i])) throw new NumberFormatException();
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException("숫자 정렬 열에 숫자가 아닌 값이 있습니다: " + value);
+                }
+            }
+            Map<String, Double> numericValues = new HashMap<>();
+            for (int i = 0; i < rows.size(); i++) numericValues.put(rows.get(i)[columnIndex].trim(), values[i]);
+            comparator = Comparator.comparingDouble(row -> numericValues.get(row[columnIndex].trim()));
+        } else {
+            comparator = Comparator.comparing(row -> row[columnIndex], String.CASE_INSENSITIVE_ORDER);
+        }
+        if ("desc".equals(order)) comparator = comparator.reversed();
+        rows.sort(comparator);
+
+        Path output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
+        try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8);
+             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+            printer.printRecord(headers);
+            for (String[] row : rows) printer.printRecord((Object[]) row);
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(output);
+            throw e;
+        }
+        ObjectNode result = JSON.createObjectNode();
+        result.put("success", true);
+        result.put("output_file", ROOT.relativize(output).toString());
+        result.put("rows_sorted", rows.size());
+        result.put("column", column);
+        result.put("sort_type", sortType);
+        result.put("order", order);
+        return result;
     }
 
     private static void requireCsvSize(Path file) throws IOException {
