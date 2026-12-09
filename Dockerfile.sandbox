@@ -2,4 +2,4 @@ FROM eclipse-temurin:21-jdk
 RUN useradd --system --uid 10001 --create-home sandbox
 WORKDIR /workspace
 USER 10001:10001
-ENTRYPOINT ["sh", "-c"]
+
