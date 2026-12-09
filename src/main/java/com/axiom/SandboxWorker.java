@@ -81,11 +81,19 @@ public final class SandboxWorker {
             JsonNode request;
             try { request = JSON.readTree(body); }
             catch (Exception e) { sendJson(exchange, 400, error("Invalid JSON.")); return; }
-            if (request == null || !request.isObject() || !"java".equalsIgnoreCase(request.path("language").asText())) {
+            if (request == null || !request.isObject()
+                    || !request.path("language").isTextual()
+                    || !"java".equalsIgnoreCase(request.path("language").asText())) {
                 sendJson(exchange, 400, error("Only Java execution is supported.")); return;
             }
-            String code = request.path("code").asText("");
-            int timeout = request.path("timeout_seconds").asInt(10);
+            JsonNode codeNode = request.get("code");
+            JsonNode timeoutNode = request.get("timeout_seconds");
+            if (codeNode == null || !codeNode.isTextual()
+                    || (timeoutNode != null && (!timeoutNode.isIntegralNumber() || !timeoutNode.canConvertToInt()))) {
+                sendJson(exchange, 400, error("Invalid code or timeout.")); return;
+            }
+            String code = codeNode.asText();
+            int timeout = timeoutNode == null ? 10 : timeoutNode.asInt();
             if (code.isBlank() || code.getBytes(StandardCharsets.UTF_8).length > 65536 || timeout < 1 || timeout > 30) {
                 sendJson(exchange, 400, error("Invalid code or timeout.")); return;
             }
