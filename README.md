@@ -42,6 +42,7 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 - `analyze_dataset`: CSV 숫자 열 요약 통계
 - `group_dataset`: 지정한 열을 기준으로 그룹화하고 count, sum, mean, min, max 집계 (그룹 최대 1000개; 숫자 집계는 유효한 숫자 값만 사용)
 - `read_dataset_chunk`: CSV를 offset/limit으로 페이지 단위 조회 (한 번에 최대 500행)
+- `sort_dataset`: 지정한 열 기준으로 CSV 정렬 (text/numeric, asc/desc; 원본 유지)
 - `filter_dataset`: CSV 행 필터링
 - `transform_file`: 입력 파일 복사
 - `submit_batch`: 비동기 계산 작업 등록
@@ -50,7 +51,7 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 - `execute_code`: 보안 실행기가 추가되기 전까지 비활성화
 
 ## 현재 제한 및 보안
-이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다.
+이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `sort_dataset`은 25 MiB 파일 크기 제한 안에서 레코드를 메모리에 모아 정렬하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다.
 
 코드 실행은 호스트 JVM에서 수행하지 않습니다. Docker 샌드박스, 리소스 제한, 읽기 전용 파일시스템, 비특권 사용자, 네트워크 차단, 임시 작업 디렉터리 및 시간 제한을 검증한 뒤 별도 모듈로 구현해야 합니다.
 
