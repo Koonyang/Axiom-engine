@@ -181,7 +181,7 @@ class PlaceholderTest {
         Files.createDirectories(inputDir);
         Path csv = Files.createTempFile(inputDir, "csv-sort-", ".csv");
         Path output = null;
-        String original = "name,score\\nAda,10\\nBob,2\\nLin,30\\n";
+        String original = "name,score\nAda,10\nBob,2\nLin,30\n";
         try {
             Files.writeString(csv, original, StandardCharsets.UTF_8);
             JsonNode args = JSON.createObjectNode().put("file", csv.getFileName().toString())
