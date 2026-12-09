@@ -247,6 +247,18 @@ class PlaceholderTest {
     }
 
     @Test
+    void boundsSandboxOutputWhileDrainingStream() throws Exception {
+        byte[] bytes = new byte[100_000];
+        Arrays.fill(bytes, (byte) 'x');
+        Method read = Main.class.getDeclaredMethod("readBoundedStream", InputStream.class, int.class);
+        read.setAccessible(true);
+        String output = (String) read.invoke(null, new ByteArrayInputStream(bytes), 1024);
+        assertTrue(output.startsWith("x".repeat(1024)));
+        assertTrue(output.endsWith("[output truncated at 64 KiB]"));
+        assertTrue(output.length() < 1100);
+    }
+
+    @Test
     void servesAuthenticatedMcpOverHttp() throws Exception {
         HttpServer server = Main.createHttpServer("test-secret", 0);
         server.start();
