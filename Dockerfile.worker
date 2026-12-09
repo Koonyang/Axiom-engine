@@ -11,10 +11,13 @@ FROM eclipse-temurin:21-jre
 RUN apt-get update \
     && apt-get install -y --no-install-recommends docker.io ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --create-home axiom-worker
+    && useradd --system --uid 10001 --create-home axiom-worker \
+    && mkdir -p /opt/axiom-worker/tmp \
+    && chown -R 10001:10001 /opt/axiom-worker
 WORKDIR /app
 COPY --from=build /workspace/build/libs/axiom-engine-0.1.0.jar /app/axiom-engine.jar
-ENV PORT=8090
+ENV PORT=8090 \
+    JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=/opt/axiom-worker/tmp
 EXPOSE 8090
 # Runtime must add the host Docker socket's group ID. Docker access is
 # equivalent to host root; deploy only on a dedicated, trusted worker host.
