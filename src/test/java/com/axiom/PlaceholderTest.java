@@ -385,6 +385,37 @@ class PlaceholderTest {
     }
 
     @Test
+    void sandboxWorkerRejectsWrongContentTypeMalformedJsonAndOversizedBody() throws Exception {
+        String token = "worker-test-token-that-is-at-least-32-chars";
+        HttpServer server = SandboxWorker.createServer(token, 0);
+        server.start();
+        try {
+            URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/execute");
+            HttpClient client = HttpClient.newHttpClient();
+
+            HttpRequest wrongType = HttpRequest.newBuilder(endpoint)
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "text/plain")
+                .POST(HttpRequest.BodyPublishers.ofString("{}")).build();
+            assertEquals(415, client.send(wrongType, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            HttpRequest malformed = HttpRequest.newBuilder(endpoint)
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{")).build();
+            assertEquals(400, client.send(malformed, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            HttpRequest oversized = HttpRequest.newBuilder(endpoint)
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("x".repeat(400 * 1024 + 1))).build();
+            assertEquals(413, client.send(oversized, HttpResponse.BodyHandlers.ofString()).statusCode());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void sandboxWorkerRejectsWeakTokens() {
         assertThrows(IllegalArgumentException.class, () -> SandboxWorker.createServer("weak", 0));
     }
