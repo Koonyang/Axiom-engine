@@ -422,7 +422,7 @@ public final class Main {
                 if (allowed < count) truncated = true;
             }
             String value = output.toString(StandardCharsets.UTF_8);
-            return truncated ? value + "\n[output truncated at 64 KiB]" : value;
+            return truncated ? value + "\n[output truncated]" : value;
         } catch (IOException e) {
             return "[output read error: " + e.getMessage() + "]";
         }
