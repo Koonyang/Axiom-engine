@@ -343,7 +343,7 @@ public final class Main {
         String language = requiredText(a, "language");
         if (!"java".equalsIgnoreCase(language)) throw new IllegalArgumentException("현재 지원 언어는 java뿐입니다.");
         String code = requiredText(a, "code");
-        if (code.length() > 65536) throw new IllegalArgumentException("코드는 64 KiB 이하만 허용됩니다.");
+        if (code.getBytes(StandardCharsets.UTF_8).length > 65536) throw new IllegalArgumentException("코드는 UTF-8 기준 64 KiB 이하만 허용됩니다.");
         int timeout = a.path("timeout_seconds").asInt(10);
         if (timeout < 1 || timeout > 30) throw new IllegalArgumentException("timeout_seconds는 1~30 사이여야 합니다.");
 
@@ -388,8 +388,8 @@ public final class Main {
             throw new IllegalStateException("Sandbox Worker에 연결할 수 없습니다.", e);
         }
         try (InputStream body = response.body()) {
-            byte[] bytes = body.readNBytes(131073);
-            if (bytes.length > 131072) throw new IllegalStateException("Sandbox Worker 응답이 허용 크기를 초과했습니다.");
+            byte[] bytes = body.readNBytes(1_048_577);
+            if (bytes.length > 1_048_576) throw new IllegalStateException("Sandbox Worker 응답이 허용 크기를 초과했습니다.");
             if (response.statusCode() != 200) throw new IllegalStateException("Sandbox Worker 오류 (HTTP " + response.statusCode() + ").");
             JsonNode result = JSON.readTree(bytes);
             if (result == null || !result.isObject()) throw new IllegalStateException("Sandbox Worker 응답 형식이 올바르지 않습니다.");
