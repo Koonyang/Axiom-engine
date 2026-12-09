@@ -481,6 +481,44 @@ class PlaceholderTest {
     }
 
     @Test
+    void sandboxWorkerReturnsServiceUnavailableWhenExecutionQueueIsFull() throws Exception {
+        String token = "worker-saturation-test-token-at-least-32";
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        HttpServer server = SandboxWorker.createServer(token, 0, (code, timeout) -> {
+            started.countDown();
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return JSON.createObjectNode().put("success", true).put("stdout", "ok");
+        });
+        server.start();
+        var client = HttpClient.newHttpClient();
+        URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/execute");
+        String body = JSON.writeValueAsString(JSON.createObjectNode()
+            .put("language", "java").put("code", "class Main {}").put("timeout_seconds", 1));
+        java.util.List<java.util.concurrent.CompletableFuture<HttpResponse<String>>> requests = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < 11; i++) {
+                HttpRequest request = HttpRequest.newBuilder(endpoint)
+                    .header("Authorization", "Bearer " + token)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+                requests.add(client.sendAsync(request, HttpResponse.BodyHandlers.ofString()));
+            }
+            assertTrue(started.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            Thread.sleep(300);
+            release.countDown();
+            java.util.List<HttpResponse<String>> responses = requests.stream()
+                .map(java.util.concurrent.CompletableFuture::join).toList();
+            assertTrue(responses.stream().anyMatch(response -> response.statusCode() == 503),
+                "At least one request should be rejected when the 2+8 execution capacity is full.");
+            assertTrue(responses.stream().anyMatch(response -> response.statusCode() == 200));
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
+    }
+
+    @Test
     void sandboxWorkerRejectsWeakTokens() {
         assertThrows(IllegalArgumentException.class, () -> SandboxWorker.createServer("weak", 0));
     }
