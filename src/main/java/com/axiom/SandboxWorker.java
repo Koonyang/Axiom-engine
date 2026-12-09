@@ -29,9 +29,27 @@ public final class SandboxWorker {
         System.err.println("Axiom Sandbox Worker listening on port " + port);
     }
 
+    @FunctionalInterface
+    interface JavaRunner {
+        ObjectNode run(String code, int timeout) throws Exception;
+    }
+
     static HttpServer createServer(String token, int port) throws IOException {
+        return createServer(token, port, SandboxWorker::runJava);
+    }
+
+    static HttpServer createServer(String token, int port, JavaRunner runner) throws IOException {
         if (token == null || token.length() < 32) throw new IllegalArgumentException("Worker token must contain at least 32 characters.");
+        Objects.requireNonNull(runner, "runner");
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
+        ThreadPoolExecutor executions = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(8),
+            task -> { Thread thread = new Thread(task, "axiom-sandbox-execution"); thread.setDaemon(true); return thread; },
+            new ThreadPoolExecutor.AbortPolicy());
+        server.setExecutor(new ThreadPoolExecutor(16, 16, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(64),
+            task -> { Thread thread = new Thread(task, "axiom-sandbox-http"); thread.setDaemon(true); return thread; },
+            new ThreadPoolExecutor.AbortPolicy()));
         server.createContext("/health", exchange -> {
             try {
                 if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -42,21 +60,12 @@ public final class SandboxWorker {
                 sendText(exchange, 200, "ok");
             } finally { exchange.close(); }
         });
-        server.createContext("/execute", exchange -> handleExecute(exchange, token));
-        // Bound both active executions and queued requests. Saturation applies
-        // back-pressure instead of allowing unbounded memory growth.
-        server.setExecutor(new ThreadPoolExecutor(
-            2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(8),
-            task -> {
-                Thread thread = new Thread(task, "axiom-sandbox-worker");
-                thread.setDaemon(true);
-                return thread;
-            },
-            new ThreadPoolExecutor.CallerRunsPolicy()));
+        server.createContext("/execute", exchange -> handleExecute(exchange, token, executions, runner));
         return server;
     }
 
-    private static void handleExecute(HttpExchange exchange, String token) throws IOException {
+    private static void handleExecute(HttpExchange exchange, String token,
+                                      ThreadPoolExecutor executions, JavaRunner runner) throws IOException {
         try {
             if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                 exchange.getResponseHeaders().set("Allow", "POST");
@@ -97,7 +106,25 @@ public final class SandboxWorker {
             if (code.isBlank() || code.getBytes(StandardCharsets.UTF_8).length > 65536 || timeout < 1 || timeout > 30) {
                 sendJson(exchange, 400, error("Invalid code or timeout.")); return;
             }
-            sendJson(exchange, 200, runJava(code, timeout));
+            Future<ObjectNode> execution;
+            try {
+                execution = executions.submit(() -> runner.run(code, timeout));
+            } catch (RejectedExecutionException saturated) {
+                sendJson(exchange, 503, error("Sandbox worker is busy. Retry later."));
+                return;
+            }
+            try {
+                sendJson(exchange, 200, execution.get(timeout + 5L, TimeUnit.SECONDS));
+            } catch (InterruptedException interrupted) {
+                execution.cancel(true);
+                Thread.currentThread().interrupt();
+                throw new IOException("Sandbox request interrupted.", interrupted);
+            } catch (TimeoutException timedOut) {
+                execution.cancel(true);
+                sendJson(exchange, 504, error("Sandbox execution deadline exceeded."));
+            } catch (ExecutionException failed) {
+                sendJson(exchange, 500, error("Sandbox execution failed."));
+            }
         } catch (Exception e) {
             if (!(e instanceof IOException)) sendJson(exchange, 500, error("Sandbox execution failed."));
         } finally { exchange.close(); }
