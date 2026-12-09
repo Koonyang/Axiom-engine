@@ -233,6 +233,20 @@ class PlaceholderTest {
     }
 
     @Test
+    void detectsInterruptedBackgroundWork() throws Exception {
+        Method check = Main.class.getDeclaredMethod("checkCancellation");
+        check.setAccessible(true);
+        Thread.currentThread().interrupt();
+        try {
+            var error = assertThrows(java.lang.reflect.InvocationTargetException.class,
+                () -> check.invoke(null));
+            assertTrue(error.getCause() instanceof java.util.concurrent.CancellationException);
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
     void servesAuthenticatedMcpOverHttp() throws Exception {
         HttpServer server = Main.createHttpServer("test-secret", 0);
         server.start();
