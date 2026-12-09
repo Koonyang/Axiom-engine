@@ -350,8 +350,9 @@ public final class Main {
             Files.writeString(work.resolve("Main.java"), code, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             Path stdout = work.resolve("stdout.txt"), stderr = work.resolve("stderr.txt");
+            String containerName = "axiom-sandbox-" + UUID.randomUUID();
             List<String> command = List.of(
-                "docker", "run", "--rm", "--network=none", "--memory=128m", "--memory-swap=128m",
+                "docker", "run", "--rm", "--name", containerName, "--network=none", "--memory=128m", "--memory-swap=128m",
                 "--cpus=0.5", "--pids-limit=32", "--read-only", "--cap-drop=ALL",
                 "--security-opt=no-new-privileges", "--user=10001:10001",
                 "--tmpfs", "/tmp:rw,nosuid,size=64m",
@@ -366,10 +367,19 @@ public final class Main {
             } catch (IOException e) {
                 throw new IllegalStateException("Docker CLI 또는 Docker daemon에 접근할 수 없습니다. 샌드박스 실행 환경을 확인하세요.", e);
             }
-            boolean finished = process.waitFor(timeout, TimeUnit.SECONDS);
+            boolean finished;
+            try {
+                finished = process.waitFor(timeout, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                process.destroyForcibly();
+                stopSandboxContainer(containerName);
+                Thread.currentThread().interrupt();
+                throw e;
+            }
             if (!finished) {
                 process.destroyForcibly();
                 process.waitFor(2, TimeUnit.SECONDS);
+                stopSandboxContainer(containerName);
             }
             ObjectNode result = JSON.createObjectNode();
             result.put("success", finished && process.exitValue() == 0);
@@ -385,6 +395,17 @@ public final class Main {
                 });
             }
         }
+    }
+
+    private static void stopSandboxContainer(String name) {
+        try {
+            Process kill = new ProcessBuilder("docker", "kill", name).start();
+            kill.waitFor(2, TimeUnit.SECONDS);
+        } catch (Exception ignored) { }
+        try {
+            Process remove = new ProcessBuilder("docker", "rm", "-f", name).start();
+            remove.waitFor(2, TimeUnit.SECONDS);
+        } catch (Exception ignored) { }
     }
 
     private static String readBoundedText(Path file, int maxBytes) throws IOException {
