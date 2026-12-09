@@ -354,10 +354,10 @@ public final class Main {
                 "docker", "run", "--rm", "--network=none", "--memory=128m", "--memory-swap=128m",
                 "--cpus=0.5", "--pids-limit=32", "--read-only", "--cap-drop=ALL",
                 "--security-opt=no-new-privileges", "--user=10001:10001",
-                "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-                "--mount", "type=bind,src=" + work.toAbsolutePath() + ",dst=/workspace",
+                "--tmpfs", "/tmp:rw,nosuid,size=64m",
+                "--mount", "type=bind,src=" + work.resolve("Main.java").toAbsolutePath() + ",dst=/workspace/Main.java,readonly",
                 "--workdir", "/workspace", image,
-                "sh", "-c", "javac -proc:none Main.java && java -Xms16m -Xmx64m Main"
+                "sh", "-c", "mkdir -p /tmp/classes && javac -proc:none -d /tmp/classes Main.java && java -Xms16m -Xmx64m -cp /tmp/classes Main"
             );
             Process process;
             try {
