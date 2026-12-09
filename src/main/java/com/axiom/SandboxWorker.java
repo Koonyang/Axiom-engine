@@ -1,0 +1,171 @@
+package com.axiom;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.*;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.*;
+
+public final class SandboxWorker {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int MAX_REQUEST_BYTES = 70 * 1024;
+    private static final int MAX_OUTPUT_BYTES = 64 * 1024;
+
+    private SandboxWorker() { }
+
+    public static void main(String[] args) throws Exception {
+        String token = System.getenv("AXIOM_SANDBOX_WORKER_TOKEN");
+        if (token == null || token.length() < 32) throw new IllegalStateException("AXIOM_SANDBOX_WORKER_TOKEN must contain at least 32 characters.");
+        int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8090"));
+        HttpServer server = createServer(token, port);
+        server.start();
+        System.err.println("Axiom Sandbox Worker listening on port " + port);
+    }
+
+    static HttpServer createServer(String token, int port) throws IOException {
+        if (token == null || token.length() < 32) throw new IllegalArgumentException("Worker token must contain at least 32 characters.");
+        HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
+        server.createContext("/health", exchange -> {
+            try {
+                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                    exchange.getResponseHeaders().set("Allow", "GET");
+                    exchange.sendResponseHeaders(405, -1);
+                    return;
+                }
+                sendText(exchange, 200, "ok");
+            } finally { exchange.close(); }
+        });
+        server.createContext("/execute", exchange -> handleExecute(exchange, token));
+        server.setExecutor(Executors.newFixedThreadPool(4, task -> {
+            Thread thread = new Thread(task, "axiom-sandbox-worker");
+            thread.setDaemon(true);
+            return thread;
+        }));
+        return server;
+    }
+
+    private static void handleExecute(HttpExchange exchange, String token) throws IOException {
+        try {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                exchange.getResponseHeaders().set("Allow", "POST");
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+            String expected = "Bearer " + token;
+            if (authorization == null || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8))) {
+                exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+                exchange.sendResponseHeaders(401, -1);
+                return;
+            }
+            String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+            if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+                exchange.sendResponseHeaders(415, -1);
+                return;
+            }
+            byte[] body;
+            try (InputStream input = exchange.getRequestBody()) { body = input.readNBytes(MAX_REQUEST_BYTES + 1); }
+            if (body.length > MAX_REQUEST_BYTES) { exchange.sendResponseHeaders(413, -1); return; }
+            JsonNode request;
+            try { request = JSON.readTree(body); }
+            catch (Exception e) { sendJson(exchange, 400, error("Invalid JSON.")); return; }
+            if (request == null || !request.isObject() || !"java".equalsIgnoreCase(request.path("language").asText())) {
+                sendJson(exchange, 400, error("Only Java execution is supported.")); return;
+            }
+            String code = request.path("code").asText("");
+            int timeout = request.path("timeout_seconds").asInt(10);
+            if (code.isBlank() || code.length() > 65536 || timeout < 1 || timeout > 30) {
+                sendJson(exchange, 400, error("Invalid code or timeout.")); return;
+            }
+            sendJson(exchange, 200, runJava(code, timeout));
+        } catch (Exception e) {
+            if (!(e instanceof IOException)) sendJson(exchange, 500, error("Sandbox execution failed."));
+        } finally { exchange.close(); }
+    }
+
+    private static ObjectNode runJava(String code, int timeout) throws Exception {
+        String image = System.getenv().getOrDefault("AXIOM_SANDBOX_IMAGE", "axiom-java-sandbox:latest");
+        if (!image.matches("[a-zA-Z0-9._/:@-]{1,200}")) throw new IllegalArgumentException("Invalid sandbox image.");
+        Path work = Files.createTempDirectory("axiom-worker-");
+        String containerName = "axiom-worker-" + UUID.randomUUID();
+        try {
+            Path source = work.resolve("Main.java");
+            Files.writeString(source, code, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
+            List<String> command = List.of(
+                "docker", "run", "--rm", "--name", containerName, "--network=none",
+                "--memory=128m", "--memory-swap=128m", "--cpus=0.5", "--pids-limit=32",
+                "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                "--user=10001:10001", "--ulimit", "nofile=64:64",
+                "--ulimit", "fsize=10485760:10485760", "--tmpfs", "/tmp:rw,nosuid,size=64m",
+                "--mount", "type=bind,src=" + source.toAbsolutePath() + ",dst=/workspace/Main.java,readonly",
+                "--workdir", "/workspace", image, "sh", "-c",
+                "mkdir -p /tmp/classes && javac -proc:none -d /tmp/classes Main.java && java -Xms16m -Xmx64m -cp /tmp/classes Main"
+            );
+            Process process = new ProcessBuilder(command).start();
+            CompletableFuture<String> stdout = CompletableFuture.supplyAsync(() -> readBounded(process.getInputStream()));
+            CompletableFuture<String> stderr = CompletableFuture.supplyAsync(() -> readBounded(process.getErrorStream()));
+            boolean finished;
+            try { finished = process.waitFor(timeout, TimeUnit.SECONDS); }
+            catch (InterruptedException e) {
+                process.destroyForcibly(); stopContainer(containerName); Thread.currentThread().interrupt(); throw e;
+            }
+            if (!finished) {
+                process.destroyForcibly(); process.waitFor(2, TimeUnit.SECONDS); stopContainer(containerName);
+            }
+            ObjectNode result = JSON.createObjectNode();
+            result.put("success", finished && process.exitValue() == 0);
+            result.put("timed_out", !finished);
+            if (finished) result.put("exit_code", process.exitValue());
+            result.put("stdout", stdout.get(3, TimeUnit.SECONDS));
+            result.put("stderr", stderr.get(3, TimeUnit.SECONDS));
+            return result;
+        } finally {
+            try (var paths = Files.walk(work)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> { try { Files.deleteIfExists(path); } catch (IOException ignored) { } });
+            }
+        }
+    }
+
+    private static String readBounded(InputStream input) {
+        try (input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096]; int total = 0; boolean truncated = false; int count;
+            while ((count = input.read(buffer)) != -1) {
+                int allowed = Math.min(count, Math.max(0, MAX_OUTPUT_BYTES - total));
+                if (allowed > 0) output.write(buffer, 0, allowed);
+                total += allowed; if (allowed < count) truncated = true;
+            }
+            String value = output.toString(StandardCharsets.UTF_8);
+            return truncated ? value + "\n[output truncated]" : value;
+        } catch (IOException e) { return "[output read error]"; }
+    }
+
+    private static void stopContainer(String name) {
+        try { Process p = new ProcessBuilder("docker", "kill", name).start(); p.waitFor(2, TimeUnit.SECONDS); } catch (Exception ignored) { }
+        try { Process p = new ProcessBuilder("docker", "rm", "-f", name).start(); p.waitFor(2, TimeUnit.SECONDS); } catch (Exception ignored) { }
+    }
+
+    private static ObjectNode error(String message) {
+        ObjectNode result = JSON.createObjectNode(); result.put("success", false); result.put("error", message); return result;
+    }
+    private static void sendJson(HttpExchange exchange, int status, ObjectNode value) throws IOException {
+        byte[] bytes = JSON.writeValueAsBytes(value);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream output = exchange.getResponseBody()) { output.write(bytes); }
+    }
+    private static void sendText(HttpExchange exchange, int status, String value) throws IOException {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream output = exchange.getResponseBody()) { output.write(bytes); }
+    }
+}
