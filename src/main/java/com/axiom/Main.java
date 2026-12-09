@@ -478,12 +478,12 @@ public final class Main {
             ArrayNode results = JSON.createArrayNode();
             for (Map.Entry<String, GroupAccumulator> entry : groups.entrySet()) {
                 GroupAccumulator acc = entry.getValue();
+                if (!"count".equals(operation) && acc.numericCount == 0) continue;
                 ObjectNode item = results.addObject();
                 item.put("group", entry.getKey());
                 if ("count".equals(operation)) {
                     item.put("value", acc.rows);
                 } else {
-                    if (acc.numericCount == 0) continue;
                     double value = switch (operation) {
                         case "sum" -> acc.sum;
                         case "mean" -> acc.sum / acc.numericCount;
