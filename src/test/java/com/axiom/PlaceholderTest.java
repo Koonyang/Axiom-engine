@@ -147,7 +147,7 @@ class PlaceholderTest {
         Files.createDirectories(inputDir);
         Path csv = Files.createTempFile(inputDir, "csv-page-", ".csv");
         try {
-            Files.writeString(csv, "id,name\\n1,Ada\\n2,Bob\\n3,Lin\\n", StandardCharsets.UTF_8);
+            Files.writeString(csv, "id,name\n1,Ada\n2,Bob\n3,Lin\n", StandardCharsets.UTF_8);
             Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
             read.setAccessible(true);
             JsonNode firstArgs = JSON.createObjectNode()
