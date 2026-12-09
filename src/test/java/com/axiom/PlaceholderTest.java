@@ -142,6 +142,39 @@ class PlaceholderTest {
     }
 
     @Test
+    void readsCsvInBoundedPages() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-page-", ".csv");
+        try {
+            Files.writeString(csv, "id,name\\n1,Ada\\n2,Bob\\n3,Lin\\n", StandardCharsets.UTF_8);
+            Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+            read.setAccessible(true);
+            JsonNode firstArgs = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString()).put("offset", 0).put("limit", 2);
+            JsonNode first = (JsonNode) read.invoke(null, firstArgs);
+            assertEquals(2, first.path("returned").asInt());
+            assertTrue(first.path("has_more").asBoolean());
+            assertEquals("Ada", first.path("rows").get(0).get(1).asText());
+            assertEquals(2, first.path("next_offset").asInt());
+
+            JsonNode secondArgs = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString()).put("offset", 2).put("limit", 2);
+            JsonNode second = (JsonNode) read.invoke(null, secondArgs);
+            assertEquals(1, second.path("returned").asInt());
+            assertFalse(second.path("has_more").asBoolean());
+            assertEquals("Lin", second.path("rows").get(0).get(1).asText());
+
+            JsonNode invalidArgs = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString()).put("offset", 0).put("limit", 501);
+            assertThrows(java.lang.reflect.InvocationTargetException.class,
+                () -> read.invoke(null, invalidArgs));
+        } finally {
+            Files.deleteIfExists(csv);
+        }
+    }
+
+    @Test
     void servesAuthenticatedMcpOverHttp() throws Exception {
         HttpServer server = Main.createHttpServer("test-secret", 0);
         server.start();
