@@ -345,4 +345,46 @@ class PlaceholderTest {
         assertFalse(tasks.containsKey(taskId));
     }
 
+
+    @Test
+    void sandboxWorkerHealthAndAuthenticationAreEnforced() throws Exception {
+        String token = "worker-test-token-that-is-at-least-32-chars";
+        HttpServer server = SandboxWorker.createServer(token, 0);
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            HttpClient client = HttpClient.newHttpClient();
+            URI base = URI.create("http://127.0.0.1:" + port);
+            HttpResponse<String> health = client.send(
+                HttpRequest.newBuilder(base.resolve("/health")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, health.statusCode());
+            assertEquals("ok", health.body());
+
+            String body = "{\\"language\\":\\"java\\",\\"code\\":\\"public class Main {}\\",\\"timeout_seconds\\":1}";
+            HttpRequest unauthorized = HttpRequest.newBuilder(base.resolve("/execute"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+            assertEquals(401, client.send(unauthorized, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            HttpRequest wrongMethod = HttpRequest.newBuilder(base.resolve("/execute"))
+                .header("Authorization", "Bearer " + token)
+                .GET().build();
+            assertEquals(405, client.send(wrongMethod, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            HttpRequest invalidLanguage = HttpRequest.newBuilder(base.resolve("/execute"))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body.replace("java", "python"))).build();
+            assertEquals(400, client.send(invalidLanguage, HttpResponse.BodyHandlers.ofString()).statusCode());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void sandboxWorkerRejectsWeakTokens() {
+        assertThrows(IllegalArgumentException.class, () -> SandboxWorker.createServer("weak", 0));
+    }
+
 }
