@@ -63,17 +63,29 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 
 ### Java 코드 샌드박스 (별도 전용 Worker 전용)
 
-샌드박스 이미지는 Docker daemon에 접근할 수 있는 전용 Worker 호스트에서 빌드합니다:
+전용 Linux VM/호스트에서 아래 두 이미지를 빌드합니다. Worker 이미지는 Docker CLI를 포함하고, 실제 Docker daemon은 호스트에서 제공합니다:
 ~~~bash
 docker build -f Dockerfile.sandbox -t axiom-java-sandbox:latest .
+docker build -f Dockerfile.worker -t axiom-sandbox-worker:latest .
 ~~~
 
-같은 fat JAR를 전용 호스트에서 실행합니다. Worker에만 Docker CLI와 daemon 접근 권한을 부여합니다:
+Worker 컨테이너가 Docker daemon에 전달하는 bind-mount 경로는 호스트에서도 동일해야 합니다. Worker 호스트에서 실행:
 ~~~bash
+sudo mkdir -p /opt/axiom-worker/tmp
+sudo chown 10001:10001 /opt/axiom-worker/tmp
 export AXIOM_SANDBOX_WORKER_TOKEN="$(openssl rand -hex 32)"
-export PORT=8090
-java -jar build/libs/axiom-engine-0.1.0.jar --sandbox-worker
+export DOCKER_GID="$(stat -c '%g' /var/run/docker.sock)"
+docker run -d --restart unless-stopped --name axiom-sandbox-worker \
+  --group-add "$DOCKER_GID" \
+  -p 127.0.0.1:8090:8090 \
+  -e PORT=8090 \
+  -e AXIOM_SANDBOX_WORKER_TOKEN="$AXIOM_SANDBOX_WORKER_TOKEN" \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /opt/axiom-worker/tmp:/opt/axiom-worker/tmp \
+  axiom-sandbox-worker:latest
 ~~~
+
+앞단에 TLS 역방향 프록시를 두고 Axiom 본체에서 접근 가능한 비공개 HTTPS 주소만 노출합니다. Docker socket은 호스트 관리자 권한과 동등하므로 이 Worker를 일반 앱과 공유하거나 공개 포트로 직접 노출하지 마세요. Worker 컨테이너는 소스 임시 디렉터리도 호스트와 동일 경로로 공유해야 Docker daemon이 bind mount를 찾을 수 있습니다.
 
 Worker는 `GET /health`와 인증된 `POST /execute`만 제공합니다. 요청 본문은 400 KiB, Java 소스는 UTF-8 기준 64 KiB, 실행 제한은 1~30초입니다. Axiom 본체에는 Worker의 HTTPS URL과 동일한 토큰을 설정합니다. 로컬 테스트에서만 localhost HTTP가 허용됩니다:
 ~~~bash
