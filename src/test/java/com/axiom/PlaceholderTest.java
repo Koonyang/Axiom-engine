@@ -174,6 +174,38 @@ class PlaceholderTest {
         }
     }
 
+
+    @Test
+    void sortsCsvNumericallyWithoutChangingSource() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-sort-", ".csv");
+        Path output = null;
+        String original = "name,score\\nAda,10\\nBob,2\\nLin,30\\n";
+        try {
+            Files.writeString(csv, original, StandardCharsets.UTF_8);
+            JsonNode args = JSON.createObjectNode().put("file", csv.getFileName().toString())
+                .put("column", "score").put("sort_type", "numeric").put("order", "asc");
+            Method sort = Main.class.getDeclaredMethod("sortDataset", JsonNode.class);
+            sort.setAccessible(true);
+            JsonNode result = (JsonNode) sort.invoke(null, args);
+            assertEquals(3, result.path("rows_sorted").asInt());
+            output = Path.of(result.path("output_file").asText());
+            assertEquals(original, Files.readString(csv, StandardCharsets.UTF_8));
+            try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
+                 var parser = org.apache.commons.csv.CSVFormat.DEFAULT.builder()
+                     .setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+                var records = parser.getRecords();
+                assertEquals("2", records.get(0).get("score"));
+                assertEquals("10", records.get(1).get("score"));
+                assertEquals("30", records.get(2).get("score"));
+            }
+        } finally {
+            Files.deleteIfExists(csv);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
     @Test
     void servesAuthenticatedMcpOverHttp() throws Exception {
         HttpServer server = Main.createHttpServer("test-secret", 0);
