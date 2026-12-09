@@ -425,7 +425,7 @@ class PlaceholderTest {
                 JsonNode request = JSON.readTree(exchange.getRequestBody());
                 assertEquals("java", request.path("language").asText());
                 assertEquals("public class Main {}", request.path("code").asText());
-                byte[] response = "{\\"success\\":true,\\"stdout\\":\\"ok\\"}".getBytes(StandardCharsets.UTF_8);
+                byte[] response = "{\"success\":true,\"stdout\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, response.length);
                 exchange.getResponseBody().write(response);
