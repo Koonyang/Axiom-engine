@@ -45,7 +45,7 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 - `sort_dataset`: 지정한 열 기준으로 CSV 정렬 (text/numeric, asc/desc; 원본 유지)
 - `filter_dataset`: CSV 행 필터링
 - `transform_file`: 입력 파일 복사
-- `submit_batch`: 비동기 계산 작업 등록
+- `submit_batch`: 지원 도구(calculate, matrix_operation, analyze_dataset, group_dataset, read_dataset_chunk, sort_dataset, filter_dataset, transform_file)를 백그라운드에서 비동기 실행. `tool_name`과 `arguments`를 전달
 - `get_task_status`, `get_task_result`, `acknowledge_task`, `cancel_task`
 - `get_task_result`는 같은 결과를 여러 번 반환합니다. AI가 결과를 가져간 뒤 `acknowledge_task`를 호출하면 작업 기록이 즉시 삭제됩니다. 회수 확인을 놓친 완료 작업은 최대 30분의 임시 보관 후 정리됩니다.
 - `execute_code`: 보안 실행기가 추가되기 전까지 비활성화
@@ -55,7 +55,7 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 
 코드 실행은 호스트 JVM에서 수행하지 않습니다. Docker 샌드박스, 리소스 제한, 읽기 전용 파일시스템, 비특권 사용자, 네트워크 차단, 임시 작업 디렉터리 및 시간 제한을 검증한 뒤 별도 모듈로 구현해야 합니다.
 
-비동기 작업은 최대 2개 동시 실행, 32개 대기, 100개 작업 기록으로 제한됩니다. 작업 결과는 메모리에만 임시 저장됩니다. `get_task_result`는 회수 확인 전까지 반복 조회할 수 있고, AI가 `acknowledge_task`를 호출하면 즉시 삭제됩니다. 미회수 결과도 자동 만료되며, 서버 재시작 시 모든 작업 기록과 결과는 사라집니다. 따라서 장기 보관이나 재시작 이후 복구는 보장하지 않습니다. 행렬 연산은 입력 행렬당 최대 128×128로 제한됩니다.
+비동기 작업은 `submit_batch`에 `tool_name`과 `arguments`를 전달해 지원 도구를 백그라운드에서 실행할 수 있습니다. 최대 2개 동시 실행, 32개 대기, 100개 작업 기록으로 제한됩니다. 작업 결과는 메모리에만 임시 저장됩니다. `get_task_result`는 회수 확인 전까지 반복 조회할 수 있고, AI가 `acknowledge_task`를 호출하면 즉시 삭제됩니다. 미회수 결과도 자동 만료되며, 서버 재시작 시 모든 작업 기록과 결과는 사라집니다. 따라서 장기 보관이나 재시작 이후 복구는 보장하지 않습니다. 행렬 연산은 입력 행렬당 최대 128×128로 제한됩니다.
 
 현재 MCP 프로토콜 메시지는 직접 JSON-RPC로 처리하는 최소 구현이며 공식 MCP SDK를 사용하지 않습니다. 실제 배포 전 SDK 기반 구현 및 프로토콜 적합성 테스트가 필요합니다. STDIO와 stateless HTTP POST 전송을 지원합니다. HTTP는 JSON 응답만 지원하며 SSE 스트리밍, 서버 푸시 및 세션 기능은 아직 구현되지 않았습니다.
 
