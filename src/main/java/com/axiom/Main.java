@@ -41,6 +41,10 @@ public final class Main {
     private static final Path OUTPUT = ROOT.resolve("data/output").normalize();
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && "--sandbox-worker".equals(args[0])) {
+            SandboxWorker.main(new String[0]);
+            return;
+        }
         if (args.length > 0 && "--http".equals(args[0])) {
             runHttp();
             return;
@@ -334,7 +338,7 @@ public final class Main {
 
     private static ObjectNode executeCode(JsonNode a) throws Exception {
         if (!"true".equalsIgnoreCase(System.getenv("AXIOM_SANDBOX_ENABLED"))) {
-            throw new UnsupportedOperationException("코드 실행은 기본 비활성화 상태입니다. Docker 샌드박스를 검증한 뒤 AXIOM_SANDBOX_ENABLED=true로 명시적으로 활성화하세요.");
+            throw new UnsupportedOperationException("코드 실행은 기본 비활성화 상태입니다. 별도 Sandbox Worker를 구성하고 AXIOM_SANDBOX_ENABLED=true로 명시적으로 활성화하세요.");
         }
         String language = requiredText(a, "language");
         if (!"java".equalsIgnoreCase(language)) throw new IllegalArgumentException("현재 지원 언어는 java뿐입니다.");
@@ -342,59 +346,54 @@ public final class Main {
         if (code.length() > 65536) throw new IllegalArgumentException("코드는 64 KiB 이하만 허용됩니다.");
         int timeout = a.path("timeout_seconds").asInt(10);
         if (timeout < 1 || timeout > 30) throw new IllegalArgumentException("timeout_seconds는 1~30 사이여야 합니다.");
-        String image = System.getenv().getOrDefault("AXIOM_SANDBOX_IMAGE", "axiom-java-sandbox:latest");
-        if (!image.matches("[a-zA-Z0-9._/:@-]{1,200}")) throw new IllegalArgumentException("샌드박스 이미지 이름이 유효하지 않습니다.");
 
-        Path work = Files.createTempDirectory("axiom-sandbox-");
+        String workerUrl = System.getenv("AXIOM_SANDBOX_WORKER_URL");
+        String workerToken = System.getenv("AXIOM_SANDBOX_WORKER_TOKEN");
+        if (workerUrl == null || workerUrl.isBlank() || workerToken == null || workerToken.length() < 32) {
+            throw new IllegalStateException("Sandbox Worker URL과 32자 이상의 인증 토큰을 설정해야 합니다.");
+        }
+        java.net.URI endpoint;
         try {
-            Files.writeString(work.resolve("Main.java"), code, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            String containerName = "axiom-sandbox-" + UUID.randomUUID();
-            List<String> command = List.of(
-                "docker", "run", "--rm", "--name", containerName, "--network=none", "--memory=128m", "--memory-swap=128m",
-                "--cpus=0.5", "--pids-limit=32", "--read-only", "--cap-drop=ALL",
-                "--security-opt=no-new-privileges", "--user=10001:10001",
-                "--ulimit", "nofile=64:64", "--ulimit", "fsize=10485760:10485760",
-                "--tmpfs", "/tmp:rw,nosuid,size=64m",
-                "--mount", "type=bind,src=" + work.resolve("Main.java").toAbsolutePath() + ",dst=/workspace/Main.java,readonly",
-                "--workdir", "/workspace", image,
-                "sh", "-c", "mkdir -p /tmp/classes && javac -proc:none -d /tmp/classes Main.java && java -Xms16m -Xmx64m -cp /tmp/classes Main"
-            );
-            Process process;
-            try {
-                process = new ProcessBuilder(command).start();
-            } catch (IOException e) {
-                throw new IllegalStateException("Docker CLI 또는 Docker daemon에 접근할 수 없습니다. 샌드박스 실행 환경을 확인하세요.", e);
-            }
-            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readBoundedStream(process.getInputStream(), 65536));
-            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readBoundedStream(process.getErrorStream(), 65536));
-            boolean finished;
-            try {
-                finished = process.waitFor(timeout, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                process.destroyForcibly();
-                stopSandboxContainer(containerName);
-                Thread.currentThread().interrupt();
-                throw e;
-            }
-            if (!finished) {
-                process.destroyForcibly();
-                process.waitFor(2, TimeUnit.SECONDS);
-                stopSandboxContainer(containerName);
-            }
-            ObjectNode result = JSON.createObjectNode();
-            result.put("success", finished && process.exitValue() == 0);
-            result.put("timed_out", !finished);
-            if (finished) result.put("exit_code", process.exitValue());
-            result.put("stdout", stdoutFuture.get(2, TimeUnit.SECONDS));
-            result.put("stderr", stderrFuture.get(2, TimeUnit.SECONDS));
-            return result;
-        } finally {
-            try (var paths = Files.walk(work)) {
-                paths.sorted(Comparator.reverseOrder()).forEach(path -> {
-                    try { Files.deleteIfExists(path); } catch (IOException ignored) { }
-                });
-            }
+            endpoint = java.net.URI.create(workerUrl).resolve("/execute");
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Sandbox Worker URL이 유효하지 않습니다.", e);
+        }
+        String scheme = endpoint.getScheme();
+        boolean localHttp = "http".equalsIgnoreCase(scheme)
+            && ("localhost".equalsIgnoreCase(endpoint.getHost()) || "127.0.0.1".equals(endpoint.getHost()));
+        if (!"https".equalsIgnoreCase(scheme) && !localHttp) {
+            throw new IllegalArgumentException("Sandbox Worker는 HTTPS 주소여야 합니다. 로컬 테스트만 HTTP를 허용합니다.");
+        }
+        ObjectNode payload = JSON.createObjectNode();
+        payload.put("language", language);
+        payload.put("code", code);
+        payload.put("timeout_seconds", timeout);
+        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(endpoint)
+            .timeout(java.time.Duration.ofSeconds(timeout + 8L))
+            .header("Authorization", "Bearer " + workerToken)
+            .header("Content-Type", "application/json")
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(payload)))
+            .build();
+        java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(3)).build();
+        java.net.http.HttpResponse<InputStream> response;
+        try {
+            response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofInputStream());
+        } catch (java.net.http.HttpTimeoutException e) {
+            throw new IllegalStateException("Sandbox Worker 요청 시간이 초과되었습니다.", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("Sandbox Worker 요청이 취소되었습니다.");
+        } catch (IOException e) {
+            throw new IllegalStateException("Sandbox Worker에 연결할 수 없습니다.", e);
+        }
+        try (InputStream body = response.body()) {
+            byte[] bytes = body.readNBytes(131073);
+            if (bytes.length > 131072) throw new IllegalStateException("Sandbox Worker 응답이 허용 크기를 초과했습니다.");
+            if (response.statusCode() != 200) throw new IllegalStateException("Sandbox Worker 오류 (HTTP " + response.statusCode() + ").");
+            JsonNode result = JSON.readTree(bytes);
+            if (result == null || !result.isObject()) throw new IllegalStateException("Sandbox Worker 응답 형식이 올바르지 않습니다.");
+            return (ObjectNode) result;
         }
     }
 
