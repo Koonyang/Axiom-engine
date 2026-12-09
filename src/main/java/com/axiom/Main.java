@@ -523,10 +523,10 @@ public final class Main {
         requireCsvSize(file);
         JsonNode offsetNode = a.get("offset");
         JsonNode limitNode = a.get("limit");
-        if (offsetNode == null || !offsetNode.canConvertToLong() || offsetNode.asLong() < 0) {
+        if (offsetNode == null || !offsetNode.isIntegralNumber() || !offsetNode.canConvertToLong() || offsetNode.asLong() < 0) {
             throw new IllegalArgumentException("offset은 0 이상의 정수여야 합니다.");
         }
-        if (limitNode == null || !limitNode.canConvertToInt()
+        if (limitNode == null || !limitNode.isIntegralNumber() || !limitNode.canConvertToInt()
                 || limitNode.asInt() < 1 || limitNode.asInt() > 500) {
             throw new IllegalArgumentException("limit은 1~500 사이의 정수여야 합니다.");
         }
