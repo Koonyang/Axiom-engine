@@ -262,6 +262,7 @@ public final class Main {
         addTool(tools, "calculate", "기본 수학 연산", schema("operation", "string", "a", "number", "b", "number"));
         addTool(tools, "matrix_operation", "행렬 곱셈", schema("matrix_a", "array", "matrix_b", "array"));
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
+        addTool(tools, "group_dataset", "CSV 그룹별 집계 (count, sum, mean, min, max)", schema("file", "string", "group_column", "string", "numeric_column", "string", "operation", "string"));
         addTool(tools, "filter_dataset", "CSV 행 필터링", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
         addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
         addTool(tools, "execute_code", "Docker 격리 코드 실행 (초기 버전 비활성화)", schema("language", "string", "code", "string"));
@@ -297,6 +298,7 @@ public final class Main {
             case "calculate" -> result = calculate(a);
             case "matrix_operation" -> result = matrix(a);
             case "analyze_dataset" -> result = analyze(a);
+            case "group_dataset" -> result = groupDataset(a);
             case "filter_dataset" -> result = filter(a);
             case "transform_file" -> result = transform(a);
             case "execute_code" -> throw new UnsupportedOperationException(
@@ -418,6 +420,100 @@ public final class Main {
             }
             return r;
         }
+    }
+
+    private static ObjectNode groupDataset(JsonNode a) throws IOException {
+        Path file = inputFile(requiredText(a, "file"));
+        requireCsvSize(file);
+        String groupColumn = requiredText(a, "group_column");
+        String numericColumn = a.path("numeric_column").asText("");
+        String operation = requiredText(a, "operation").toLowerCase(Locale.ROOT);
+        if (!Set.of("count", "sum", "mean", "min", "max").contains(operation)) {
+            throw new IllegalArgumentException("지원 연산: count, sum, mean, min, max");
+        }
+        if (!"count".equals(operation) && numericColumn.isBlank()) {
+            throw new IllegalArgumentException("count 이외의 연산에는 numeric_column이 필요합니다.");
+        }
+
+        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+             CSVParser parser = format.parse(reader)) {
+            List<String> headers = parser.getHeaderNames();
+            validateCsvHeaders(headers);
+            int groupIndex = headers.indexOf(groupColumn);
+            int valueIndex = numericColumn.isBlank() ? -1 : headers.indexOf(numericColumn);
+            if (groupIndex < 0) throw new IllegalArgumentException("그룹 열을 찾을 수 없습니다: " + groupColumn);
+            if (valueIndex < -1 || (!numericColumn.isBlank() && valueIndex < 0)) {
+                throw new IllegalArgumentException("숫자 열을 찾을 수 없습니다: " + numericColumn);
+            }
+
+            final int maxGroups = 1000;
+            Map<String, GroupAccumulator> groups = new LinkedHashMap<>();
+            long rows = 0;
+            for (CSVRecord record : parser) {
+                rows++;
+                String key = groupIndex < record.size() ? record.get(groupIndex) : "";
+                GroupAccumulator acc = groups.get(key);
+                if (acc == null) {
+                    if (groups.size() >= maxGroups) {
+                        throw new IllegalArgumentException("그룹 수는 최대 1000개로 제한됩니다.");
+                    }
+                    acc = new GroupAccumulator();
+                    groups.put(key, acc);
+                }
+                acc.rows++;
+                if (valueIndex >= 0 && valueIndex < record.size()) {
+                    try {
+                        double value = Double.parseDouble(record.get(valueIndex).trim());
+                        if (Double.isFinite(value)) {
+                            acc.sum += value;
+                            acc.min = Math.min(acc.min, value);
+                            acc.max = Math.max(acc.max, value);
+                            acc.numericCount++;
+                        }
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
+
+            ArrayNode results = JSON.createArrayNode();
+            for (Map.Entry<String, GroupAccumulator> entry : groups.entrySet()) {
+                GroupAccumulator acc = entry.getValue();
+                ObjectNode item = results.addObject();
+                item.put("group", entry.getKey());
+                if ("count".equals(operation)) {
+                    item.put("value", acc.rows);
+                } else {
+                    if (acc.numericCount == 0) continue;
+                    double value = switch (operation) {
+                        case "sum" -> acc.sum;
+                        case "mean" -> acc.sum / acc.numericCount;
+                        case "min" -> acc.min;
+                        case "max" -> acc.max;
+                        default -> throw new IllegalStateException("Unexpected operation");
+                    };
+                    if (!Double.isFinite(value)) {
+                        throw new IllegalArgumentException("집계 결과가 유효한 숫자 범위를 벗어났습니다.");
+                    }
+                    item.put("value", value);
+                    item.put("numeric_count", acc.numericCount);
+                }
+            }
+            ObjectNode result = JSON.createObjectNode();
+            result.put("success", true);
+            result.put("rows_processed", rows);
+            result.put("group_count", groups.size());
+            result.put("operation", operation);
+            result.set("groups", results);
+            return result;
+        }
+    }
+
+    private static final class GroupAccumulator {
+        long rows;
+        long numericCount;
+        double sum;
+        double min = Double.POSITIVE_INFINITY;
+        double max = Double.NEGATIVE_INFINITY;
     }
 
     private static ObjectNode filter(JsonNode a) throws IOException {
