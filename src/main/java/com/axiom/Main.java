@@ -399,7 +399,7 @@ public final class Main {
             if (result == null || !result.isObject()) throw new IllegalStateException("Sandbox Worker 응답 형식이 올바르지 않습니다.");
             return (ObjectNode) result;
         }
-    } }
+    }
 
 
     private static String readBoundedStream(InputStream input, int maxBytes) {
