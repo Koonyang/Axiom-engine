@@ -332,6 +332,12 @@ public final class Main {
         return wrapped;
     }
 
+    private static void checkCancellation() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("작업이 취소되었습니다.");
+        }
+    }
+
     private static ObjectNode calculate(JsonNode a) {
         String op = requiredText(a, "operation");
         double x = requiredDouble(a, "a"), y = requiredDouble(a, "b");
@@ -360,10 +366,14 @@ public final class Main {
         for (double[] row : y) if (row.length != n) throw new IllegalArgumentException("두 번째 행렬이 불규칙합니다.");
         ArrayNode rows = JSON.createArrayNode();
         for (int i = 0; i < m; i++) {
+            checkCancellation();
             ArrayNode row = rows.addArray();
             for (int j = 0; j < n; j++) {
                 double s = 0;
-                for (int q = 0; q < k; q++) s += x[i][q] * y[q][j];
+                for (int q = 0; q < k; q++) {
+                    if ((q & 1023) == 0) checkCancellation();
+                    s += x[i][q] * y[q][j];
+                }
                 if (!Double.isFinite(s)) throw new IllegalArgumentException("행렬 계산 결과가 유효한 숫자 범위를 벗어났습니다.");
                 row.add(s);
             }
@@ -407,6 +417,7 @@ public final class Main {
             Arrays.fill(max, Double.NEGATIVE_INFINITY);
             long rows = 0;
             for (CSVRecord record : parser) {
+                checkCancellation();
                 rows++;
                 for (int i = 0; i < Math.min(record.size(), cols.size()); i++) {
                     try {
@@ -464,6 +475,7 @@ public final class Main {
             Map<String, GroupAccumulator> groups = new LinkedHashMap<>();
             long rows = 0;
             for (CSVRecord record : parser) {
+                checkCancellation();
                 rows++;
                 String key = groupIndex < record.size() ? record.get(groupIndex) : "";
                 GroupAccumulator acc = groups.get(key);
@@ -553,6 +565,7 @@ public final class Main {
             long rowIndex = 0;
             long returned = 0;
             for (CSVRecord record : parser) {
+                checkCancellation();
                 if (rowIndex++ < offset) continue;
                 if (returned >= limit) break;
                 ArrayNode row = rows.addArray();
@@ -591,6 +604,7 @@ public final class Main {
             printer.printRecord(headers);
             long kept = 0;
             for (CSVRecord record : parser) {
+                checkCancellation();
                 if (idx < record.size() && compare(record.get(idx).trim(), op, value)) {
                     printer.printRecord(record);
                     kept++;
@@ -628,6 +642,7 @@ public final class Main {
             columnIndex = headers.indexOf(column);
             if (columnIndex < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
             for (CSVRecord record : parser) {
+                checkCancellation();
                 String[] row = new String[headers.size()];
                 for (int i = 0; i < headers.size(); i++) row[i] = i < record.size() ? record.get(i) : "";
                 rows.add(row);
@@ -638,6 +653,7 @@ public final class Main {
         if ("numeric".equals(sortType)) {
             double[] values = new double[rows.size()];
             for (int i = 0; i < rows.size(); i++) {
+                checkCancellation();
                 String value = rows.get(i)[columnIndex].trim();
                 try {
                     values[i] = Double.parseDouble(value);
