@@ -271,7 +271,7 @@ public final class Main {
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
         addTool(tools, "filter_dataset", "CSV 행 필터링", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
         addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
-        addTool(tools, "execute_code", "Docker 격리 환경에서 Java 코드 실행 (명시적 활성화 필요)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
+        addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
         ObjectNode batchSchema = JSON.createObjectNode();
         batchSchema.put("type", "object");
         ObjectNode batchProps = batchSchema.putObject("properties");
