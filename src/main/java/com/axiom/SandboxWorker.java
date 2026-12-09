@@ -101,8 +101,14 @@ public final class SandboxWorker {
         Path work = Files.createTempDirectory("axiom-worker-");
         String containerName = "axiom-worker-" + UUID.randomUUID();
         try {
+            // The sandbox runs as UID 10001, so the bind-mounted source and
+            // its parent directory must be traversable/readable by that UID.
+            Files.setPosixFilePermissions(work,
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
             Path source = work.resolve("Main.java");
             Files.writeString(source, code, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
+            Files.setPosixFilePermissions(source,
+                java.nio.file.attribute.PosixFilePermissions.fromString("r--r--r--"));
             List<String> command = List.of(
                 "docker", "run", "--rm", "--name", containerName, "--network=none",
                 "--memory=128m", "--memory-swap=128m", "--cpus=0.5", "--pids-limit=32",
