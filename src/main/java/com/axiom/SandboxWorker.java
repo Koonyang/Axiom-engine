@@ -43,11 +43,16 @@ public final class SandboxWorker {
             } finally { exchange.close(); }
         });
         server.createContext("/execute", exchange -> handleExecute(exchange, token));
-        server.setExecutor(Executors.newFixedThreadPool(4, task -> {
-            Thread thread = new Thread(task, "axiom-sandbox-worker");
-            thread.setDaemon(true);
-            return thread;
-        }));
+        // Bound both active executions and queued requests. Saturation applies
+        // back-pressure instead of allowing unbounded memory growth.
+        server.setExecutor(new ThreadPoolExecutor(
+            2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(8),
+            task -> {
+                Thread thread = new Thread(task, "axiom-sandbox-worker");
+                thread.setDaemon(true);
+                return thread;
+            },
+            new ThreadPoolExecutor.CallerRunsPolicy()));
         return server;
     }
 
