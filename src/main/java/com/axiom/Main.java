@@ -349,12 +349,12 @@ public final class Main {
         try {
             Files.writeString(work.resolve("Main.java"), code, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            Path stdout = work.resolve("stdout.txt"), stderr = work.resolve("stderr.txt");
             String containerName = "axiom-sandbox-" + UUID.randomUUID();
             List<String> command = List.of(
                 "docker", "run", "--rm", "--name", containerName, "--network=none", "--memory=128m", "--memory-swap=128m",
                 "--cpus=0.5", "--pids-limit=32", "--read-only", "--cap-drop=ALL",
                 "--security-opt=no-new-privileges", "--user=10001:10001",
+                "--ulimit", "nofile=64:64", "--ulimit", "fsize=10485760:10485760",
                 "--tmpfs", "/tmp:rw,nosuid,size=64m",
                 "--mount", "type=bind,src=" + work.resolve("Main.java").toAbsolutePath() + ",dst=/workspace/Main.java,readonly",
                 "--workdir", "/workspace", image,
@@ -362,11 +362,12 @@ public final class Main {
             );
             Process process;
             try {
-                process = new ProcessBuilder(command)
-                    .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start();
+                process = new ProcessBuilder(command).start();
             } catch (IOException e) {
                 throw new IllegalStateException("Docker CLI 또는 Docker daemon에 접근할 수 없습니다. 샌드박스 실행 환경을 확인하세요.", e);
             }
+            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readBoundedStream(process.getInputStream(), 65536));
+            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readBoundedStream(process.getErrorStream(), 65536));
             boolean finished;
             try {
                 finished = process.waitFor(timeout, TimeUnit.SECONDS);
@@ -385,8 +386,8 @@ public final class Main {
             result.put("success", finished && process.exitValue() == 0);
             result.put("timed_out", !finished);
             if (finished) result.put("exit_code", process.exitValue());
-            result.put("stdout", readBoundedText(stdout, 65536));
-            result.put("stderr", readBoundedText(stderr, 65536));
+            result.put("stdout", stdoutFuture.get(2, TimeUnit.SECONDS));
+            result.put("stderr", stderrFuture.get(2, TimeUnit.SECONDS));
             return result;
         } finally {
             try (var paths = Files.walk(work)) {
@@ -406,6 +407,25 @@ public final class Main {
             Process remove = new ProcessBuilder("docker", "rm", "-f", name).start();
             remove.waitFor(2, TimeUnit.SECONDS);
         } catch (Exception ignored) { }
+    }
+
+    private static String readBoundedStream(InputStream input, int maxBytes) {
+        try (input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int total = 0;
+            boolean truncated = false;
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                int allowed = Math.min(count, Math.max(0, maxBytes - total));
+                if (allowed > 0) output.write(buffer, 0, allowed);
+                total += allowed;
+                if (allowed < count) truncated = true;
+            }
+            String value = output.toString(StandardCharsets.UTF_8);
+            return truncated ? value + "\n[output truncated at 64 KiB]" : value;
+        } catch (IOException e) {
+            return "[output read error: " + e.getMessage() + "]";
+        }
     }
 
     private static String readBoundedText(Path file, int maxBytes) throws IOException {
