@@ -397,16 +397,6 @@ public final class Main {
         }
     }
 
-    private static void stopSandboxContainer(String name) {
-        try {
-            Process kill = new ProcessBuilder("docker", "kill", name).start();
-            kill.waitFor(2, TimeUnit.SECONDS);
-        } catch (Exception ignored) { }
-        try {
-            Process remove = new ProcessBuilder("docker", "rm", "-f", name).start();
-            remove.waitFor(2, TimeUnit.SECONDS);
-        } catch (Exception ignored) { }
-    }
 
     private static String readBoundedStream(InputStream input, int maxBytes) {
         try (input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
