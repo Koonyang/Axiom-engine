@@ -75,7 +75,7 @@ export PORT=8090
 java -jar build/libs/axiom-engine-0.1.0.jar --sandbox-worker
 ~~~
 
-Axiom 본체에는 Worker의 HTTPS URL과 동일한 토큰을 설정합니다. 로컬 테스트에서만 localhost HTTP가 허용됩니다:
+Worker는 `GET /health`와 인증된 `POST /execute`만 제공합니다. 요청 본문은 400 KiB, Java 소스는 UTF-8 기준 64 KiB, 실행 제한은 1~30초입니다. Axiom 본체에는 Worker의 HTTPS URL과 동일한 토큰을 설정합니다. 로컬 테스트에서만 localhost HTTP가 허용됩니다:
 ~~~bash
 export AXIOM_SANDBOX_ENABLED=true
 export AXIOM_SANDBOX_WORKER_URL=https://your-private-worker.example
