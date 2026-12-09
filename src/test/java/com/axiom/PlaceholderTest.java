@@ -361,7 +361,8 @@ class PlaceholderTest {
             assertEquals(200, health.statusCode());
             assertEquals("ok", health.body());
 
-            String body = "{\\"language\\":\\"java\\",\\"code\\":\\"public class Main {}\\",\\"timeout_seconds\\":1}";
+            ObjectNode requestBody = JSON.createObjectNode().put("language", "java").put("code", "public class Main {}").put("timeout_seconds", 1);
+            String body = JSON.writeValueAsString(requestBody);
             HttpRequest unauthorized = HttpRequest.newBuilder(base.resolve("/execute"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
