@@ -268,7 +268,16 @@ public final class Main {
         addTool(tools, "filter_dataset", "CSV 행 필터링", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
         addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
         addTool(tools, "execute_code", "Docker 격리 코드 실행 (초기 버전 비활성화)", schema("language", "string", "code", "string"));
-        addTool(tools, "submit_batch", "비동기 계산 작업 등록", schema("operation", "string", "a", "number", "b", "number"));
+        ObjectNode batchSchema = JSON.createObjectNode();
+        batchSchema.put("type", "object");
+        ObjectNode batchProps = batchSchema.putObject("properties");
+        batchProps.putObject("tool_name").put("type", "string").put("description", "실행할 도구 이름");
+        batchProps.putObject("arguments").put("type", "object").put("description", "실행할 도구의 인자");
+        ArrayNode batchRequired = batchSchema.putArray("required");
+        batchRequired.add("tool_name");
+        batchRequired.add("arguments");
+        batchSchema.put("additionalProperties", false);
+        addTool(tools, "submit_batch", "지원 도구를 백그라운드에서 비동기 실행", batchSchema);
         addTool(tools, "get_task_status", "작업 상태 조회", schema("task_id", "string"));
         addTool(tools, "get_task_result", "작업 결과 조회 (회수 확인 전까지 재조회 가능)", schema("task_id", "string"));
         addTool(tools, "acknowledge_task", "결과를 회수한 작업 기록 삭제", schema("task_id", "string"));
@@ -725,9 +734,14 @@ public final class Main {
         String id = UUID.randomUUID().toString();
         Future<JsonNode> f;
         try {
-            JsonNode arguments = a.deepCopy();
+            String toolName = a.path("tool_name").asText("calculate");
+            JsonNode arguments = a.has("arguments") ? a.path("arguments").deepCopy() : a.deepCopy();
+            if (!Set.of("calculate", "matrix_operation", "analyze_dataset", "group_dataset",
+                    "read_dataset_chunk", "sort_dataset", "filter_dataset", "transform_file").contains(toolName)) {
+                throw new IllegalArgumentException("비동기 실행을 지원하지 않는 도구입니다: " + toolName);
+            }
             f = JOBS.submit(() -> {
-                try { return calculate(arguments); }
+                try { return runAsyncTool(toolName, arguments); }
                 finally { TASK_COMPLETED_AT.put(id, System.currentTimeMillis()); }
             });
         } catch (RejectedExecutionException e) {
@@ -738,6 +752,21 @@ public final class Main {
         r.put("success", true);
         r.put("task_id", id);
         return r;
+    }
+
+
+    private static JsonNode runAsyncTool(String name, JsonNode arguments) throws Exception {
+        return switch (name) {
+            case "calculate" -> calculate(arguments);
+            case "matrix_operation" -> matrix(arguments);
+            case "analyze_dataset" -> analyze(arguments);
+            case "group_dataset" -> groupDataset(arguments);
+            case "read_dataset_chunk" -> readDatasetChunk(arguments);
+            case "sort_dataset" -> sortDataset(arguments);
+            case "filter_dataset" -> filter(arguments);
+            case "transform_file" -> transform(arguments);
+            default -> throw new IllegalArgumentException("지원하지 않는 비동기 도구입니다: " + name);
+        };
     }
 
     private static ObjectNode taskStatus(JsonNode a) {
