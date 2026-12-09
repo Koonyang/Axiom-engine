@@ -368,6 +368,10 @@ public final class Main {
         payload.put("language", language);
         payload.put("code", code);
         payload.put("timeout_seconds", timeout);
+        return sendSandboxRequest(endpoint, workerToken, payload, timeout);
+    }
+
+    static ObjectNode sendSandboxRequest(java.net.URI endpoint, String workerToken, ObjectNode payload, int timeout) throws Exception {
         java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(endpoint)
             .timeout(java.time.Duration.ofSeconds(timeout + 8L))
             .header("Authorization", "Bearer " + workerToken)
@@ -395,7 +399,7 @@ public final class Main {
             if (result == null || !result.isObject()) throw new IllegalStateException("Sandbox Worker 응답 형식이 올바르지 않습니다.");
             return (ObjectNode) result;
         }
-    }
+    } }
 
 
     private static String readBoundedStream(InputStream input, int maxBytes) {
