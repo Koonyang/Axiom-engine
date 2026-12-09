@@ -379,6 +379,22 @@ class PlaceholderTest {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.replace("java", "python"))).build();
             assertEquals(400, client.send(invalidLanguage, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            ObjectNode nonTextCode = JSON.createObjectNode().put("language", "java")
+                .put("code", 123).put("timeout_seconds", 1);
+            HttpRequest invalidCodeType = HttpRequest.newBuilder(base.resolve("/execute"))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(nonTextCode))).build();
+            assertEquals(400, client.send(invalidCodeType, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            ObjectNode fractionalTimeout = JSON.createObjectNode().put("language", "java")
+                .put("code", "class Main {}").put("timeout_seconds", 1.5);
+            HttpRequest invalidTimeoutType = HttpRequest.newBuilder(base.resolve("/execute"))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(fractionalTimeout))).build();
+            assertEquals(400, client.send(invalidTimeoutType, HttpResponse.BodyHandlers.ofString()).statusCode());
         } finally {
             server.stop(0);
         }
