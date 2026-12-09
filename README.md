@@ -48,12 +48,12 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 - `submit_batch`: 지원 도구(calculate, matrix_operation, analyze_dataset, group_dataset, read_dataset_chunk, sort_dataset, filter_dataset, transform_file)를 백그라운드에서 비동기 실행. `tool_name`과 `arguments`를 전달
 - `get_task_status`, `get_task_result`, `acknowledge_task`, `cancel_task`
 - `get_task_result`는 같은 결과를 여러 번 반환합니다. AI가 결과를 가져간 뒤 `acknowledge_task`를 호출하면 작업 기록이 즉시 삭제됩니다. 회수 확인을 놓친 완료 작업은 최대 30분의 임시 보관 후 정리됩니다.
-- `execute_code`: Docker 격리 Java 실행 (기본 비활성화; `AXIOM_SANDBOX_ENABLED=true`로 명시적 활성화)
+- `execute_code`: 별도 인증 Sandbox Worker를 통한 격리 Java 실행 (기본 비활성화)
 
 ## 현재 제한 및 보안
 이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `sort_dataset`은 25 MiB 파일 크기 제한 안에서 레코드를 메모리에 모아 정렬하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다.
 
-`execute_code`는 기본적으로 비활성화되어 있습니다. 활성화하려면 Docker CLI와 접근 가능한 Docker daemon이 있는 호스트에서 `Dockerfile.sandbox`로 `axiom-java-sandbox:latest` 이미지를 먼저 빌드하고 `AXIOM_SANDBOX_ENABLED=true`를 설정해야 합니다. 실행 컨테이너는 네트워크 차단, 메모리 128 MiB, CPU 0.5개, PID 32개, 읽기 전용 루트 파일시스템, 비특권 UID, capability 제거, no-new-privileges, 30초 이하 시간 제한을 적용합니다. 소스 파일만 읽기 전용으로 마운트하며 컴파일 결과는 임시 tmpfs에 생성합니다. 소스 크기는 64 KiB, 출력은 stdout/stderr는 각각 최대 64 KiB만 보관하며 초과 데이터는 버리면서 스트림을 계속 비웁니다. 컨테이너 파일 크기와 열린 파일 수도 제한합니다. Axiom 서비스가 Docker daemon에 접근할 수 없는 Render 배포에서는 이 기능을 활성화하지 마세요. Docker socket을 공개 인터넷이나 신뢰할 수 없는 컨테이너에 노출하면 안 됩니다.
+`execute_code`는 기본적으로 비활성화되어 있습니다. 실행은 별도 Sandbox Worker 프로세스가 담당하며, Axiom MCP 본체에는 Docker daemon 접근 권한을 부여하지 않습니다. 실행 컨테이너는 네트워크 차단, 메모리 128 MiB, CPU 0.5개, PID 32개, 읽기 전용 루트 파일시스템, 비특권 UID, capability 제거, no-new-privileges, 30초 이하 시간 제한을 적용합니다. 소스 파일만 읽기 전용으로 마운트하며 컴파일 결과는 임시 tmpfs에 생성합니다. 소스 크기는 64 KiB, 출력은 stdout/stderr는 각각 최대 64 KiB만 보관하며 초과 데이터는 버리면서 스트림을 계속 비웁니다. 컨테이너 파일 크기와 열린 파일 수도 제한합니다. Axiom 서비스가 Docker daemon에 접근할 수 없는 Render 배포에서는 이 기능을 활성화하지 마세요. Docker socket을 공개 인터넷이나 신뢰할 수 없는 컨테이너에 노출하면 안 됩니다.
 
 비동기 작업은 `submit_batch`에 `tool_name`과 `arguments`를 전달해 지원 도구를 백그라운드에서 실행할 수 있습니다. `cancel_task`는 실행 스레드에 인터럽트를 전달하며, 행렬 연산과 CSV 순회·정렬은 취소 신호를 주기적으로 확인해 작업을 중단합니다. 최대 2개 동시 실행, 32개 대기, 100개 작업 기록으로 제한됩니다. 작업 결과는 메모리에만 임시 저장됩니다. `get_task_result`는 회수 확인 전까지 반복 조회할 수 있고, AI가 `acknowledge_task`를 호출하면 즉시 삭제됩니다. 미회수 결과도 자동 만료되며, 서버 재시작 시 모든 작업 기록과 결과는 사라집니다. 따라서 장기 보관이나 재시작 이후 복구는 보장하지 않습니다. 행렬 연산은 입력 행렬당 최대 128×128로 제한됩니다.
 
@@ -61,17 +61,25 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 
 
 
-### Java 코드 샌드박스 (로컬/전용 호스트 전용)
+### Java 코드 샌드박스 (별도 전용 Worker 전용)
 
-샌드박스 이미지 빌드:
+샌드박스 이미지는 Docker daemon에 접근할 수 있는 전용 Worker 호스트에서 빌드합니다:
 ~~~bash
 docker build -f Dockerfile.sandbox -t axiom-java-sandbox:latest .
 ~~~
 
-Axiom 서버를 실행하는 환경에서 Docker CLI와 Docker daemon 접근이 가능한 경우에만 다음 설정을 사용합니다:
+같은 fat JAR를 전용 호스트에서 실행합니다. Worker에만 Docker CLI와 daemon 접근 권한을 부여합니다:
+~~~bash
+export AXIOM_SANDBOX_WORKER_TOKEN="$(openssl rand -hex 32)"
+export PORT=8090
+java -jar build/libs/axiom-engine-0.1.0.jar --sandbox-worker
+~~~
+
+Axiom 본체에는 Worker의 HTTPS URL과 동일한 토큰을 설정합니다. 로컬 테스트에서만 localhost HTTP가 허용됩니다:
 ~~~bash
 export AXIOM_SANDBOX_ENABLED=true
-export AXIOM_SANDBOX_IMAGE=axiom-java-sandbox:latest
+export AXIOM_SANDBOX_WORKER_URL=https://your-private-worker.example
+export AXIOM_SANDBOX_WORKER_TOKEN="same-worker-secret"
 ~~~
 
 MCP 도구 `execute_code` 인자:
@@ -79,7 +87,7 @@ MCP 도구 `execute_code` 인자:
 - `code`: `public class Main { public static void main(String[] args) { System.out.println("Hello"); } }`
 - `timeout_seconds`: 1~30 (기본 10)
 
-이 실행기는 실험적 초기 버전입니다. Docker daemon 권한은 사실상 호스트 제어 권한이므로, Axiom 프로세스에 Docker socket을 연결하는 것은 강한 신뢰 경계입니다. 멀티테넌트 공개 서비스에서는 별도 VM/worker 계층으로 분리하고 추가 보안 검토를 마치기 전까지 활성화하지 마세요. Render의 현재 컨테이너 구성에는 Docker daemon 연결이 없으므로 기본 비활성화 상태를 유지합니다.
+Worker는 Docker daemon 권한을 가지므로 사실상 호스트 제어 권한을 가진 신뢰 경계입니다. 인터넷에 직접 공개하지 말고 전용 VM/호스트, 방화벽, HTTPS, 강한 토큰을 사용하세요. Render의 기존 Axiom 본체에서는 Worker URL과 토큰을 설정하지 말고 비활성화 상태를 유지하세요. 추가 보안 검토 전까지 공개 멀티테넌트 서비스에 적합하지 않습니다.
 
 ## Remote MCP over HTTP (stateless)
 
