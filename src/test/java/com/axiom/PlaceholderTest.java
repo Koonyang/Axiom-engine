@@ -109,6 +109,39 @@ class PlaceholderTest {
     }
 
     @Test
+    void aggregatesCsvRowsByGroup() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-group-", ".csv");
+        try {
+            Files.writeString(csv,
+                "team,score\\nred,10\\nblue,4\\nred,6\\nblue,8\\n",
+                StandardCharsets.UTF_8);
+            JsonNode args = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString())
+                .put("group_column", "team")
+                .put("numeric_column", "score")
+                .put("operation", "mean");
+            Method aggregate = Main.class.getDeclaredMethod("groupDataset", JsonNode.class);
+            aggregate.setAccessible(true);
+            JsonNode result = (JsonNode) aggregate.invoke(null, args);
+            assertEquals(4, result.path("rows_processed").asInt());
+            assertEquals(2, result.path("group_count").asInt());
+            assertEquals(8.0, result.path("groups").get(0).path("value").asDouble());
+            assertEquals(6.0, result.path("groups").get(1).path("value").asDouble());
+
+            JsonNode countArgs = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString())
+                .put("group_column", "team")
+                .put("operation", "count");
+            JsonNode counts = (JsonNode) aggregate.invoke(null, countArgs);
+            assertEquals(2, counts.path("groups").get(0).path("value").asInt());
+        } finally {
+            Files.deleteIfExists(csv);
+        }
+    }
+
+    @Test
     void servesAuthenticatedMcpOverHttp() throws Exception {
         HttpServer server = Main.createHttpServer("test-secret", 0);
         server.start();
