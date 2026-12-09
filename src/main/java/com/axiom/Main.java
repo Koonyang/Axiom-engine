@@ -263,6 +263,7 @@ public final class Main {
         addTool(tools, "matrix_operation", "행렬 곱셈", schema("matrix_a", "array", "matrix_b", "array"));
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
         addTool(tools, "group_dataset", "CSV 그룹별 집계 (count, sum, mean, min, max)", schema("file", "string", "group_column", "string", "numeric_column", "string", "operation", "string"));
+        addTool(tools, "read_dataset_chunk", "CSV 데이터를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "filter_dataset", "CSV 행 필터링", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
         addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
         addTool(tools, "execute_code", "Docker 격리 코드 실행 (초기 버전 비활성화)", schema("language", "string", "code", "string"));
@@ -299,6 +300,7 @@ public final class Main {
             case "matrix_operation" -> result = matrix(a);
             case "analyze_dataset" -> result = analyze(a);
             case "group_dataset" -> result = groupDataset(a);
+            case "read_dataset_chunk" -> result = readDatasetChunk(a);
             case "filter_dataset" -> result = filter(a);
             case "transform_file" -> result = transform(a);
             case "execute_code" -> throw new UnsupportedOperationException(
@@ -514,6 +516,51 @@ public final class Main {
         double sum;
         double min = Double.POSITIVE_INFINITY;
         double max = Double.NEGATIVE_INFINITY;
+    }
+
+    private static ObjectNode readDatasetChunk(JsonNode a) throws IOException {
+        Path file = inputFile(requiredText(a, "file"));
+        requireCsvSize(file);
+        JsonNode offsetNode = a.get("offset");
+        JsonNode limitNode = a.get("limit");
+        if (offsetNode == null || !offsetNode.canConvertToLong() || offsetNode.asLong() < 0) {
+            throw new IllegalArgumentException("offset은 0 이상의 정수여야 합니다.");
+        }
+        if (limitNode == null || !limitNode.canConvertToInt()
+                || limitNode.asInt() < 1 || limitNode.asInt() > 500) {
+            throw new IllegalArgumentException("limit은 1~500 사이의 정수여야 합니다.");
+        }
+        long offset = offsetNode.asLong();
+        int limit = limitNode.asInt();
+
+        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+             CSVParser parser = format.parse(reader)) {
+            List<String> headers = parser.getHeaderNames();
+            validateCsvHeaders(headers);
+            ArrayNode rows = JSON.createArrayNode();
+            long rowIndex = 0;
+            long returned = 0;
+            for (CSVRecord record : parser) {
+                if (rowIndex++ < offset) continue;
+                if (returned >= limit) break;
+                ArrayNode row = rows.addArray();
+                for (int i = 0; i < headers.size(); i++) {
+                    row.add(i < record.size() ? record.get(i) : "");
+                }
+                returned++;
+            }
+            boolean hasMore = rowIndex > offset + returned;
+            ObjectNode result = JSON.createObjectNode();
+            result.put("success", true);
+            result.set("columns", JSON.valueToTree(headers));
+            result.set("rows", rows);
+            result.put("offset", offset);
+            result.put("returned", returned);
+            result.put("next_offset", offset + returned);
+            result.put("has_more", hasMore);
+            return result;
+        }
     }
 
     private static ObjectNode filter(JsonNode a) throws IOException {
