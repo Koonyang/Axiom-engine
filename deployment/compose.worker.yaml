@@ -1,11 +1,4 @@
 services:
-  sandbox-image:
-    image: axiom-java-sandbox:latest
-    build:
-      context: ..
-      dockerfile: Dockerfile.sandbox
-    profiles: ["build"]
-
   worker:
     image: axiom-sandbox-worker:latest
     build:
@@ -36,9 +29,6 @@ services:
     pids_limit: 64
     mem_limit: 512m
     cpus: 1.0
-    depends_on:
-      sandbox-image:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8090'"]
       interval: 30s
