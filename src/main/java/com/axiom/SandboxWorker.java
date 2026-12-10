@@ -195,14 +195,22 @@ public final class SandboxWorker {
     }
 
     private static void closeCollectors(BoundedOutputCollector... collectors) {
-        for (BoundedOutputCollector collector : collectors) {
-            if (collector == null) continue;
-            try { collector.closeInput(); } catch (IOException ignored) { }
+        boolean interrupted = Thread.currentThread().isInterrupted();
+        if (!interrupted) {
+            for (BoundedOutputCollector collector : collectors) {
+                if (collector == null) continue;
+                try { collector.join(1000); }
+                catch (InterruptedException failure) { interrupted = true; break; }
+            }
         }
+        if (interrupted) Thread.currentThread().interrupt();
         for (BoundedOutputCollector collector : collectors) {
-            if (collector == null) continue;
-            try { collector.join(1000); }
-            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            if (collector == null || !collector.isAlive()) continue;
+            try { collector.closeInput(); } catch (IOException ignored) { }
+            if (!interrupted) {
+                try { collector.join(1000); }
+                catch (InterruptedException failure) { interrupted = true; Thread.currentThread().interrupt(); }
+            }
         }
     }
 
