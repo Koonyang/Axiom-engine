@@ -84,12 +84,11 @@ public final class SandboxWorker {
         @Override public void start() { delegate.start(); }
         @Override public void setExecutor(Executor executor) { delegate.setExecutor(executor); }
         @Override public Executor getExecutor() { return delegate.getExecutor(); }
+        @Override public com.sun.net.httpserver.HttpContext createContext(String path) {
+            return delegate.createContext(path);
+        }
         @Override public com.sun.net.httpserver.HttpContext createContext(String path, com.sun.net.httpserver.HttpHandler handler) {
             return delegate.createContext(path, handler);
-        }
-        @Override public com.sun.net.httpserver.HttpContext createContext(String path, com.sun.net.httpserver.HttpHandler handler,
-                                                                           com.sun.net.httpserver.Authenticator authenticator) {
-            return delegate.createContext(path, handler, authenticator);
         }
         @Override public void removeContext(String path) throws IllegalArgumentException {
             delegate.removeContext(path);
