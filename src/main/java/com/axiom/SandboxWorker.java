@@ -137,7 +137,7 @@ public final class SandboxWorker {
         String image = System.getenv().getOrDefault("AXIOM_SANDBOX_IMAGE", "axiom-java-sandbox:latest");
         if (!image.matches("[a-zA-Z0-9._/:@-]{1,200}")) throw new IllegalArgumentException("Invalid sandbox image.");
         Path work = Files.createTempDirectory("axiom-worker-");
-        String containerName = "axiom-worker-" + UUID.randomUUID();
+        String containerName = "axiom-sandbox-run-" + UUID.randomUUID();
         Process process = null;
         BoundedOutputCollector stdout = null;
         BoundedOutputCollector stderr = null;
