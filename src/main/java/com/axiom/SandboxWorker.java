@@ -83,7 +83,7 @@ public final class SandboxWorker {
                 return;
             }
             String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
-            if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+            if (contentType == null || !"application/json".equals(contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT))) {
                 exchange.sendResponseHeaders(415, -1);
                 return;
             }
