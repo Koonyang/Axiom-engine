@@ -66,6 +66,12 @@ jobs:
             -d '{"language":"java","code":"public class Main { public static void main(String[] args) { while (true) {} } }","timeout_seconds":1}' \
             http://127.0.0.1:8090/execute)"
           python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["timed_out"] is True, r' "$timeout_response"
+          noisy_response="$(curl --silent --show-error \
+            -H "Authorization: Bearer $token" \
+            -H 'Content-Type: application/json' \
+            -d '{"language":"java","code":"public class Main { public static void main(String[] args) { while (true) { System.out.println(\"x\".repeat(1000)); } } }","timeout_seconds":1}' \
+            http://127.0.0.1:8090/execute)"
+          python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["timed_out"] is True, r; assert len(r["stdout"].encode()) <= 65536 + 32, len(r["stdout"].encode())' "$noisy_response"
           sleep 2
           remaining="$(docker ps -aq --filter 'name=axiom-worker-')"
           test -z "$remaining" || { echo "Orphan sandbox containers remain: $remaining"; exit 1; }
