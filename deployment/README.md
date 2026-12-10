@@ -30,12 +30,13 @@ Do not commit `worker.env`. It is ignored by Git.
 ## 2. Build and start
 
 ```bash
+docker build -f Dockerfile.sandbox -t axiom-java-sandbox:latest .
 docker compose --env-file deployment/worker.env -f deployment/compose.worker.yaml build
 docker compose --env-file deployment/worker.env -f deployment/compose.worker.yaml up -d
 docker compose --env-file deployment/worker.env -f deployment/compose.worker.yaml ps
 ```
 
-The Compose build first creates the Java sandbox image, then the Worker image. The Worker uses the host Docker daemon through the socket and shares the host path `/opt/axiom-worker/tmp` so Docker bind mounts resolve correctly.
+Build the Java sandbox image directly on the host first, then build the Worker image with Compose. The Worker uses the host Docker daemon through the socket and shares the host path `/opt/axiom-worker/tmp` so Docker bind mounts resolve correctly.
 
 Check the loopback health endpoint:
 
