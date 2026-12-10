@@ -519,6 +519,41 @@ class PlaceholderTest {
     }
 
     @Test
+    void sandboxWorkerTimesOutAndInterruptsCancelledExecution() throws Exception {
+        String token = "worker-timeout-test-token-at-least-32-chars";
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch interrupted = new java.util.concurrent.CountDownLatch(1);
+        HttpServer server = SandboxWorker.createServer(token, 0, (code, timeout) -> {
+            started.countDown();
+            try {
+                new java.util.concurrent.CountDownLatch(1).await();
+            } catch (InterruptedException cancellation) {
+                interrupted.countDown();
+                throw cancellation;
+            }
+            return JSON.createObjectNode().put("success", true);
+        });
+        server.start();
+        try {
+            URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/execute");
+            String body = JSON.writeValueAsString(JSON.createObjectNode()
+                .put("language", "java").put("code", "class Main {}").put("timeout_seconds", 1));
+            HttpRequest request = HttpRequest.newBuilder(endpoint)
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+            HttpResponse<String> response = HttpClient.newHttpClient().send(
+                request, HttpResponse.BodyHandlers.ofString());
+            assertTrue(started.await(1, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(504, response.statusCode());
+            assertTrue(interrupted.await(2, java.util.concurrent.TimeUnit.SECONDS),
+                "Timed-out request should interrupt its execution task.");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void sandboxWorkerRejectsWeakTokens() {
         assertThrows(IllegalArgumentException.class, () -> SandboxWorker.createServer("weak", 0));
     }
