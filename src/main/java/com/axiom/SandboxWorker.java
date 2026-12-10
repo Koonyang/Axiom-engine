@@ -224,19 +224,6 @@ public final class SandboxWorker {
         }
     }
 
-    private static String readBounded(InputStream input) {
-        try (input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[4096]; int total = 0; boolean truncated = false; int count;
-            while ((count = input.read(buffer)) != -1) {
-                int allowed = Math.min(count, Math.max(0, MAX_OUTPUT_BYTES - total));
-                if (allowed > 0) output.write(buffer, 0, allowed);
-                total += allowed; if (allowed < count) truncated = true;
-            }
-            String value = output.toString(StandardCharsets.UTF_8);
-            return truncated ? value + "\n[output truncated]" : value;
-        } catch (IOException e) { return "[output read error]"; }
-    }
-
     private static void stopContainer(String name) {
         runDockerCleanup("kill", name);
         runDockerCleanup("rm", "-f", name);
