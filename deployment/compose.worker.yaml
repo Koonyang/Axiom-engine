@@ -1,0 +1,47 @@
+services:
+  sandbox-image:
+    image: axiom-java-sandbox:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile.sandbox
+    profiles: ["build"]
+
+  worker:
+    image: axiom-sandbox-worker:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    group_add:
+      - "${DOCKER_GID:?Set DOCKER_GID in .env}"
+    environment:
+      PORT: "8090"
+      AXIOM_SANDBOX_WORKER_TOKEN: "${AXIOM_SANDBOX_WORKER_TOKEN:?Set a random worker token in .env}"
+      AXIOM_SANDBOX_IMAGE: "axiom-java-sandbox:latest"
+      JAVA_TOOL_OPTIONS: "-Djava.io.tmpdir=/opt/axiom-worker/tmp"
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/axiom-worker/tmp:/opt/axiom-worker/tmp
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    depends_on:
+      sandbox-image:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8090'"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
