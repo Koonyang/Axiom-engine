@@ -235,8 +235,24 @@ public final class SandboxWorker {
     }
 
     private static void stopContainer(String name) {
-        try { Process p = new ProcessBuilder("docker", "kill", name).start(); p.waitFor(2, TimeUnit.SECONDS); } catch (Exception ignored) { }
-        try { Process p = new ProcessBuilder("docker", "rm", "-f", name).start(); p.waitFor(2, TimeUnit.SECONDS); } catch (Exception ignored) { }
+        runDockerCleanup("kill", name);
+        runDockerCleanup("rm", "-f", name);
+    }
+
+    private static void runDockerCleanup(String... arguments) {
+        List<String> command = new ArrayList<>();
+        command.add("docker");
+        command.addAll(Arrays.asList(arguments));
+        Process cleanup = null;
+        try {
+            cleanup = new ProcessBuilder(command)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start();
+            if (!cleanup.waitFor(2, TimeUnit.SECONDS)) terminateProcess(cleanup);
+        } catch (Exception ignored) {
+            if (cleanup != null) terminateProcess(cleanup);
+        }
     }
 
     private static ObjectNode error(String message) {
