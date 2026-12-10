@@ -9,3 +9,5 @@ data/input/*
 !data/input/README.txt
 data/output/*
 !data/output/README.txt
+
+deployment/worker.env
