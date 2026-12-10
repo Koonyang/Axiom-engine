@@ -135,9 +135,10 @@ public final class SandboxWorker {
         if (!image.matches("[a-zA-Z0-9._/:@-]{1,200}")) throw new IllegalArgumentException("Invalid sandbox image.");
         Path work = Files.createTempDirectory("axiom-worker-");
         String containerName = "axiom-worker-" + UUID.randomUUID();
+        Process process = null;
+        Path stdoutFile = work.resolve("stdout.txt");
+        Path stderrFile = work.resolve("stderr.txt");
         try {
-            // The sandbox runs as UID 10001, so the bind-mounted source and
-            // its parent directory must be traversable/readable by that UID.
             Files.setPosixFilePermissions(work,
                 java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
             Path source = work.resolve("Main.java");
@@ -154,28 +155,69 @@ public final class SandboxWorker {
                 "--workdir", "/workspace", image, "sh", "-c",
                 "mkdir -p /tmp/classes && javac -proc:none -d /tmp/classes Main.java && java -Xms16m -Xmx64m -cp /tmp/classes Main"
             );
-            Process process = new ProcessBuilder(command).start();
-            CompletableFuture<String> stdout = CompletableFuture.supplyAsync(() -> readBounded(process.getInputStream()));
-            CompletableFuture<String> stderr = CompletableFuture.supplyAsync(() -> readBounded(process.getErrorStream()));
+            process = new ProcessBuilder(command)
+                .redirectOutput(stdoutFile.toFile())
+                .redirectError(stderrFile.toFile())
+                .start();
             boolean finished;
-            try { finished = process.waitFor(timeout, TimeUnit.SECONDS); }
-            catch (InterruptedException e) {
-                process.destroyForcibly(); stopContainer(containerName); Thread.currentThread().interrupt(); throw e;
+            try {
+                finished = process.waitFor(timeout, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                terminateProcess(process);
+                Thread.currentThread().interrupt();
+                throw interrupted;
             }
-            if (!finished) {
-                process.destroyForcibly(); process.waitFor(2, TimeUnit.SECONDS); stopContainer(containerName);
-            }
+            if (!finished) terminateProcess(process);
             ObjectNode result = JSON.createObjectNode();
             result.put("success", finished && process.exitValue() == 0);
             result.put("timed_out", !finished);
             if (finished) result.put("exit_code", process.exitValue());
-            result.put("stdout", stdout.get(3, TimeUnit.SECONDS));
-            result.put("stderr", stderr.get(3, TimeUnit.SECONDS));
+            result.put("stdout", readBoundedFile(stdoutFile));
+            result.put("stderr", readBoundedFile(stderrFile));
             return result;
         } finally {
+            if (process != null && process.isAlive()) terminateProcess(process);
+            // docker run may have been killed while its container was still alive.
+            // Always attempt cleanup, including on output-read and interruption failures.
+            stopContainer(containerName);
             try (var paths = Files.walk(work)) {
-                paths.sorted(Comparator.reverseOrder()).forEach(path -> { try { Files.deleteIfExists(path); } catch (IOException ignored) { } });
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                    try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+                });
             }
+        }
+    }
+
+    private static void terminateProcess(Process process) {
+        if (process == null || !process.isAlive()) return;
+        process.destroy();
+        try {
+            if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+                process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
+            }
+        } catch (InterruptedException interrupted) {
+            process.destroyForcibly();
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static String readBoundedFile(Path file) throws IOException {
+        if (!Files.exists(file)) return "";
+        try (InputStream input = Files.newInputStream(file);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int total = 0;
+            boolean truncated = false;
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                int allowed = Math.min(count, Math.max(0, MAX_OUTPUT_BYTES - total));
+                if (allowed > 0) output.write(buffer, 0, allowed);
+                total += allowed;
+                if (allowed < count) truncated = true;
+            }
+            String value = output.toString(StandardCharsets.UTF_8);
+            return truncated ? value + "\\n[output truncated]" : value;
         }
     }
 
