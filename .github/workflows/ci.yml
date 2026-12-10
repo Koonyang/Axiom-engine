@@ -27,3 +27,45 @@ jobs:
         run: docker build --file Dockerfile.worker --tag axiom-sandbox-worker:ci .
       - name: Build Java execution sandbox image
         run: docker build --file Dockerfile.sandbox --tag axiom-java-sandbox:ci .
+      - name: Run sandbox worker integration smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          token="$(openssl rand -hex 32)"
+          socket_gid="$(stat -c '%g' /var/run/docker.sock)"
+          sudo mkdir -p /opt/axiom-worker/tmp
+          sudo chmod 0777 /opt/axiom-worker/tmp
+          cleanup() {
+            docker rm -f axiom-worker-ci >/dev/null 2>&1 || true
+            docker ps -aq --filter 'name=axiom-worker-' | xargs -r docker rm -f >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name axiom-worker-ci \
+            --group-add "$socket_gid" \
+            -p 127.0.0.1:8090:8090 \
+            -e PORT=8090 \
+            -e AXIOM_SANDBOX_WORKER_TOKEN="$token" \
+            -e AXIOM_SANDBOX_IMAGE=axiom-java-sandbox:ci \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v /opt/axiom-worker/tmp:/opt/axiom-worker/tmp \
+            axiom-sandbox-worker:ci
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8090/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --silent --fail http://127.0.0.1:8090/health
+          success_response="$(curl --silent --show-error \
+            -H "Authorization: Bearer $token" \
+            -H 'Content-Type: application/json' \
+            -d '{"language":"java","code":"public class Main { public static void main(String[] args) { System.out.println(\"sandbox-ok\"); } }","timeout_seconds":10}' \
+            http://127.0.0.1:8090/execute)"
+          python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["success"] is True, r; assert "sandbox-ok" in r["stdout"], r' "$success_response"
+          timeout_response="$(curl --silent --show-error \
+            -H "Authorization: Bearer $token" \
+            -H 'Content-Type: application/json' \
+            -d '{"language":"java","code":"public class Main { public static void main(String[] args) { while (true) {} } }","timeout_seconds":1}' \
+            http://127.0.0.1:8090/execute)"
+          python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["timed_out"] is True, r' "$timeout_response"
+          sleep 2
+          remaining="$(docker ps -aq --filter 'name=axiom-worker-')"
+          test -z "$remaining" || { echo "Orphan sandbox containers remain: $remaining"; exit 1; }
