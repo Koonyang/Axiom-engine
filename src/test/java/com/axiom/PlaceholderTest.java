@@ -554,6 +554,17 @@ class PlaceholderTest {
     }
 
     @Test
+    void sandboxWorkerShutsDownExecutorsWhenServerStops() throws Exception {
+        String token = "worker-lifecycle-test-token-at-least-32";
+        HttpServer server = SandboxWorker.createServer(token, 0);
+        assertInstanceOf(SandboxWorker.ManagedHttpServer.class, server);
+        server.start();
+        server.stop(0);
+        assertTrue(((SandboxWorker.ManagedHttpServer) server)
+            .awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS));
+    }
+
+    @Test
     void sandboxWorkerRejectsWeakTokens() {
         assertThrows(IllegalArgumentException.class, () -> SandboxWorker.createServer("weak", 0));
     }
