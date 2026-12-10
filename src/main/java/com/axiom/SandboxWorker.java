@@ -64,7 +64,56 @@ public final class SandboxWorker {
             } finally { exchange.close(); }
         });
         server.createContext("/execute", exchange -> handleExecute(exchange, token, executions, runner));
-        return server;
+        return new ManagedHttpServer(server, httpExecutor, executions);
+    }
+
+    static final class ManagedHttpServer extends HttpServer {
+        private final HttpServer delegate;
+        private final ExecutorService httpExecutor;
+        private final ExecutorService executionExecutor;
+
+        ManagedHttpServer(HttpServer delegate, ExecutorService httpExecutor, ExecutorService executionExecutor) {
+            this.delegate = delegate;
+            this.httpExecutor = httpExecutor;
+            this.executionExecutor = executionExecutor;
+        }
+
+        @Override public void bind(InetSocketAddress address, int backlog) throws IOException {
+            delegate.bind(address, backlog);
+        }
+        @Override public void start() { delegate.start(); }
+        @Override public void setExecutor(Executor executor) { delegate.setExecutor(executor); }
+        @Override public Executor getExecutor() { return delegate.getExecutor(); }
+        @Override public com.sun.net.httpserver.HttpContext createContext(String path, com.sun.net.httpserver.HttpHandler handler) {
+            return delegate.createContext(path, handler);
+        }
+        @Override public com.sun.net.httpserver.HttpContext createContext(String path, com.sun.net.httpserver.HttpHandler handler,
+                                                                           com.sun.net.httpserver.Authenticator authenticator) {
+            return delegate.createContext(path, handler, authenticator);
+        }
+        @Override public void removeContext(String path) throws IllegalArgumentException {
+            delegate.removeContext(path);
+        }
+        @Override public void removeContext(com.sun.net.httpserver.HttpContext context) {
+            delegate.removeContext(context);
+        }
+        @Override public InetSocketAddress getAddress() { return delegate.getAddress(); }
+
+        @Override public void stop(int delay) {
+            try {
+                delegate.stop(delay);
+            } finally {
+                httpExecutor.shutdownNow();
+                executionExecutor.shutdownNow();
+            }
+        }
+
+        boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+            long deadline = System.nanoTime() + unit.toNanos(timeout);
+            boolean httpDone = httpExecutor.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            boolean executionDone = executionExecutor.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            return httpDone && executionDone;
+        }
     }
 
     private static void handleExecute(HttpExchange exchange, String token,
