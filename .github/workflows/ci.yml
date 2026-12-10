@@ -60,6 +60,12 @@ jobs:
           test "$auth_status" = "401"
           content_type_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H "Authorization: Bearer $token" -H 'Content-Type: text/plain' -d '{}' http://127.0.0.1:8090/execute)"
           test "$content_type_status" = "415"
+          spoofed_type_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/jsonp' -d '{}' http://127.0.0.1:8090/execute)"
+          test "$spoofed_type_status" = "415"
+          malformed_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{invalid' http://127.0.0.1:8090/execute)"
+          test "$malformed_status" = "400"
+          oversized_status="$(python3 -c 'print("x" * 410000)' | curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:8090/execute)"
+          test "$oversized_status" = "413"
           invalid_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"language":"python","code":"print(1)"}' http://127.0.0.1:8090/execute)"
           test "$invalid_status" = "400"
           success_response="$(curl --silent --show-error \
