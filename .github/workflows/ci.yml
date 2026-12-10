@@ -54,6 +54,14 @@ jobs:
             sleep 1
           done
           curl --silent --fail http://127.0.0.1:8090/health
+          method_status="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8090/execute)"
+          test "$method_status" = "405"
+          auth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Authorization: Bearer wrong-token' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8090/execute)"
+          test "$auth_status" = "401"
+          content_type_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H "Authorization: Bearer $token" -H 'Content-Type: text/plain' -d '{}' http://127.0.0.1:8090/execute)"
+          test "$content_type_status" = "415"
+          invalid_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"language":"python","code":"print(1)"}' http://127.0.0.1:8090/execute)"
+          test "$invalid_status" = "400"
           success_response="$(curl --silent --show-error \
             -H "Authorization: Bearer $token" \
             -H 'Content-Type: application/json' \
