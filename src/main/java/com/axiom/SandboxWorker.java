@@ -220,7 +220,7 @@ public final class SandboxWorker {
                 if (allowed < count) truncated = true;
             }
             String value = output.toString(StandardCharsets.UTF_8);
-            return truncated ? value + "\\n[output truncated]" : value;
+            return truncated ? value + "\n[output truncated]" : value;
         }
     }
 
