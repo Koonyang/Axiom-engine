@@ -139,8 +139,8 @@ public final class SandboxWorker {
         Path work = Files.createTempDirectory("axiom-worker-");
         String containerName = "axiom-worker-" + UUID.randomUUID();
         Process process = null;
-        Path stdoutFile = work.resolve("stdout.txt");
-        Path stderrFile = work.resolve("stderr.txt");
+        BoundedOutputCollector stdout = null;
+        BoundedOutputCollector stderr = null;
         try {
             Files.setPosixFilePermissions(work,
                 java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -158,36 +158,83 @@ public final class SandboxWorker {
                 "--workdir", "/workspace", image, "sh", "-c",
                 "mkdir -p /tmp/classes && javac -proc:none -d /tmp/classes Main.java && java -Xms16m -Xmx64m -cp /tmp/classes Main"
             );
-            process = new ProcessBuilder(command)
-                .redirectOutput(stdoutFile.toFile())
-                .redirectError(stderrFile.toFile())
-                .start();
+            process = new ProcessBuilder(command).start();
+            stdout = new BoundedOutputCollector(process.getInputStream(), "axiom-sandbox-stdout");
+            stderr = new BoundedOutputCollector(process.getErrorStream(), "axiom-sandbox-stderr");
+            stdout.start();
+            stderr.start();
             boolean finished;
             try {
                 finished = process.waitFor(timeout, TimeUnit.SECONDS);
             } catch (InterruptedException interrupted) {
                 terminateProcess(process);
+                closeCollectors(stdout, stderr);
                 Thread.currentThread().interrupt();
                 throw interrupted;
             }
             if (!finished) terminateProcess(process);
+            closeCollectors(stdout, stderr);
             ObjectNode result = JSON.createObjectNode();
             result.put("success", finished && process.exitValue() == 0);
             result.put("timed_out", !finished);
             if (finished) result.put("exit_code", process.exitValue());
-            result.put("stdout", readBoundedFile(stdoutFile));
-            result.put("stderr", readBoundedFile(stderrFile));
+            result.put("stdout", stdout.value());
+            result.put("stderr", stderr.value());
             return result;
         } finally {
             if (process != null && process.isAlive()) terminateProcess(process);
+            closeCollectors(stdout, stderr);
             // docker run may have been killed while its container was still alive.
-            // Always attempt cleanup, including on output-read and interruption failures.
             stopContainer(containerName);
             try (var paths = Files.walk(work)) {
                 paths.sorted(Comparator.reverseOrder()).forEach(path -> {
                     try { Files.deleteIfExists(path); } catch (IOException ignored) { }
                 });
             }
+        }
+    }
+
+    private static void closeCollectors(BoundedOutputCollector... collectors) {
+        for (BoundedOutputCollector collector : collectors) {
+            if (collector == null) continue;
+            try { collector.closeInput(); } catch (IOException ignored) { }
+        }
+        for (BoundedOutputCollector collector : collectors) {
+            if (collector == null) continue;
+            try { collector.join(1000); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        }
+    }
+
+    private static final class BoundedOutputCollector extends Thread {
+        private final InputStream input;
+        private final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        private volatile boolean truncated;
+
+        private BoundedOutputCollector(InputStream input, String name) {
+            super(name);
+            this.input = input;
+            setDaemon(true);
+        }
+
+        @Override public void run() {
+            try (input) {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    int remaining = MAX_OUTPUT_BYTES - output.size();
+                    int allowed = Math.min(count, Math.max(0, remaining));
+                    if (allowed > 0) output.write(buffer, 0, allowed);
+                    if (allowed < count) truncated = true;
+                }
+            } catch (IOException ignored) { }
+        }
+
+        private void closeInput() throws IOException { input.close(); }
+
+        private String value() {
+            String value = output.toString(StandardCharsets.UTF_8);
+            return truncated ? value + "\\n[output truncated]" : value;
         }
     }
 
