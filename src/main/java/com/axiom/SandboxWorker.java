@@ -42,14 +42,17 @@ public final class SandboxWorker {
         if (token == null || token.length() < 32) throw new IllegalArgumentException("Worker token must contain at least 32 characters.");
         Objects.requireNonNull(runner, "runner");
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
-        ThreadPoolExecutor executions = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
+        ThreadPoolExecutor executions = new ThreadPoolExecutor(2, 2, 30L, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(8),
             task -> { Thread thread = new Thread(task, "axiom-sandbox-execution"); thread.setDaemon(true); return thread; },
             new ThreadPoolExecutor.AbortPolicy());
-        server.setExecutor(new ThreadPoolExecutor(16, 16, 0L, TimeUnit.MILLISECONDS,
+        ThreadPoolExecutor httpExecutor = new ThreadPoolExecutor(16, 16, 30L, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(64),
             task -> { Thread thread = new Thread(task, "axiom-sandbox-http"); thread.setDaemon(true); return thread; },
-            new ThreadPoolExecutor.AbortPolicy()));
+            new ThreadPoolExecutor.AbortPolicy());
+        httpExecutor.allowCoreThreadTimeOut(true);
+        server.setExecutor(httpExecutor);
+        executions.allowCoreThreadTimeOut(true);
         server.createContext("/health", exchange -> {
             try {
                 if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
