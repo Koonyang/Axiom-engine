@@ -9,3 +9,5 @@ services:
     envVars:
       - key: AXIOM_API_TOKEN
         generateValue: true
+      - key: AXIOM_SANDBOX_ENABLED
+        value: "false"
