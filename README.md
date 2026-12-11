@@ -150,3 +150,8 @@ docker run --rm -p 8080:8080 \\
 ~~~
 
 The container runs as an unprivileged user. Keep the token in your hosting provider's secret manager and terminate HTTPS at the provider's TLS proxy. The container image does not make arbitrary code execution available; \`execute_code\` remains disabled.
+
+
+## 무료 Render 운영
+
+VPS 없이 Render Free에서 운영하는 구성과 제한은 [deployment/RENDER_FREE_MODE.md](deployment/RENDER_FREE_MODE.md)를 참고하세요. 이 구성에서는 `execute_code`가 명시적으로 비활성화되며 별도 Sandbox Worker가 필요하지 않습니다.
