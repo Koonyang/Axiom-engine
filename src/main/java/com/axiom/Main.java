@@ -510,7 +510,7 @@ public final class Main {
         if (!name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
             throw new IllegalArgumentException("업로드 파일명은 .csv 확장자를 사용해야 합니다.");
         }
-        if (name.contains("/") || name.contains("\\\\") || name.equals(".") || name.equals("..")) {
+        if (name.contains("/") || name.contains("\\") || name.equals(".") || name.equals("..")) {
             throw new IllegalArgumentException("파일명만 지정할 수 있습니다.");
         }
         String content = requiredText(a, "content");
