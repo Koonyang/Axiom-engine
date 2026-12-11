@@ -18,7 +18,7 @@ class CsvUploadTest {
     @Test
     void uploadsValidCsvAndMakesItAvailableToDatasetTools() throws Exception {
         String filename = "upload-test-" + UUID.randomUUID() + ".csv";
-        String csv = "name,department,salary\\nKim,IT,4000\\nLee,HR,3000\\n";
+        String csv = "name,department,salary\nKim,IT,4000\nLee,HR,3000\n";
         Method upload = Main.class.getDeclaredMethod("uploadDataset", JsonNode.class);
         upload.setAccessible(true);
         ObjectNode args = JSON.createObjectNode().put("file", filename).put("content", csv);
@@ -44,12 +44,12 @@ class CsvUploadTest {
     void rejectsPathTraversalAndNonCsvNames() throws Exception {
         Method upload = Main.class.getDeclaredMethod("uploadDataset", JsonNode.class);
         upload.setAccessible(true);
-        ObjectNode traversal = JSON.createObjectNode().put("file", "../escape.csv").put("content", "a\\n1\\n");
+        ObjectNode traversal = JSON.createObjectNode().put("file", "../escape.csv").put("content", "a\n1\n");
         var traversalError = assertThrows(java.lang.reflect.InvocationTargetException.class,
             () -> upload.invoke(null, traversal));
         assertInstanceOf(IllegalArgumentException.class, traversalError.getCause());
 
-        ObjectNode extension = JSON.createObjectNode().put("file", "notes.txt").put("content", "a\\n1\\n");
+        ObjectNode extension = JSON.createObjectNode().put("file", "notes.txt").put("content", "a\n1\n");
         var extensionError = assertThrows(java.lang.reflect.InvocationTargetException.class,
             () -> upload.invoke(null, extension));
         assertInstanceOf(IllegalArgumentException.class, extensionError.getCause());
