@@ -564,7 +564,7 @@ public final class Main {
     }
 
     private static ObjectNode analyze(JsonNode a) throws IOException {
-        Path f = inputFile(requiredText(a, "file"));
+        Path f = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(f);
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         try (Reader reader = Files.newBufferedReader(f, StandardCharsets.UTF_8);
@@ -590,18 +590,32 @@ public final class Main {
                     } catch (NumberFormatException ignored) { }
                 }
             }
+            ArrayNode stats = JSON.createArrayNode();
+            Path output = outputFile("analysis-" + UUID.randomUUID() + ".csv");
+            try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                 CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+                printer.printRecord("column", "count", "mean", "min", "max");
+                for (int i = 0; i < cols.size(); i++) if (count[i] > 0) {
+                    ObjectNode stat = stats.addObject();
+                    stat.put("column", cols.get(i));
+                    stat.put("count", count[i]);
+                    stat.put("mean", sum[i] / count[i]);
+                    stat.put("min", min[i]);
+                    stat.put("max", max[i]);
+                    printer.printRecord(cols.get(i), count[i], sum[i] / count[i], min[i], max[i]);
+                }
+            } catch (IOException | RuntimeException e) {
+                Files.deleteIfExists(output);
+                throw e;
+            }
             ObjectNode r = JSON.createObjectNode();
             r.put("success", true);
             r.put("rows", rows);
-            ArrayNode stats = r.putArray("numeric_columns");
-            for (int i = 0; i < cols.size(); i++) if (count[i] > 0) {
-                ObjectNode s = stats.addObject();
-                s.put("column", cols.get(i));
-                s.put("count", count[i]);
-                s.put("mean", sum[i] / count[i]);
-                s.put("min", min[i]);
-                s.put("max", max[i]);
-            }
+            r.set("numeric_columns", stats);
+            r.put("output_file", ROOT.relativize(output).toString());
+            r.put("output_rows", stats.size());
+            r.set("output_columns", JSON.valueToTree(List.of("column", "count", "mean", "min", "max")));
             return r;
         }
     }
@@ -798,6 +812,8 @@ public final class Main {
             r.put("success", true);
             r.put("output_file", ROOT.relativize(out).toString());
             r.put("rows_kept", kept);
+            r.put("output_rows", kept);
+            r.set("output_columns", JSON.valueToTree(headers));
             r.put("preview_limit", 20);
             r.set("preview", preview);
             return r;
@@ -809,7 +825,7 @@ public final class Main {
 
 
     private static ObjectNode sortDataset(JsonNode a) throws IOException {
-        Path input = inputFile(requiredText(a, "file"));
+        Path input = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(input);
         String column = requiredText(a, "column");
         String sortType = requiredText(a, "sort_type").toLowerCase(Locale.ROOT);
@@ -872,6 +888,8 @@ public final class Main {
         result.put("success", true);
         result.put("output_file", ROOT.relativize(output).toString());
         result.put("rows_sorted", rows.size());
+        result.put("output_rows", rows.size());
+        result.set("output_columns", JSON.valueToTree(headers));
         result.put("column", column);
         result.put("sort_type", sortType);
         result.put("order", order);
@@ -928,17 +946,33 @@ public final class Main {
     }
 
     private static ObjectNode transform(JsonNode a) throws IOException {
-        Path in = inputFile(requiredText(a, "file"));
+        Path in = readableDatasetFile(requiredText(a, "file"));
+        requireCsvSize(in);
         String name = requiredText(a, "output");
         if (name.contains("/") || name.contains("\\") || name.contains(".."))
             throw new IllegalArgumentException("출력 파일명만 지정할 수 있습니다.");
         Path out = outputFile(name);
         Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
-        ObjectNode r = JSON.createObjectNode();
-        r.put("success", true);
-        r.put("output_file", ROOT.relativize(out).toString());
-        r.put("bytes", Files.size(out));
-        return r;
+        try (Reader reader = Files.newBufferedReader(out, StandardCharsets.UTF_8);
+             CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+            List<String> headers = parser.getHeaderNames();
+            validateCsvHeaders(headers);
+            long rows = 0;
+            for (CSVRecord record : parser) {
+                checkCancellation();
+                rows++;
+            }
+            ObjectNode r = JSON.createObjectNode();
+            r.put("success", true);
+            r.put("output_file", ROOT.relativize(out).toString());
+            r.put("bytes", Files.size(out));
+            r.put("output_rows", rows);
+            r.set("output_columns", JSON.valueToTree(headers));
+            return r;
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(out);
+            throw e;
+        }
     }
 
     private static synchronized ObjectNode submit(JsonNode a) {
