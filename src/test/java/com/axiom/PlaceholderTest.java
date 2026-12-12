@@ -133,6 +133,33 @@ class PlaceholderTest {
             assertEquals(2, result.path("group_count").asInt());
             assertEquals(8.0, result.path("groups").get(0).path("value").asDouble());
             assertEquals(6.0, result.path("groups").get(1).path("value").asDouble());
+            assertTrue(result.path("output_file").asText().startsWith("data/output/"));
+            assertEquals(2, result.path("output_rows").asInt());
+            Path groupedOutput = Path.of(result.path("output_file").asText());
+            try {
+                String groupedCsv = Files.readString(groupedOutput, StandardCharsets.UTF_8);
+                assertTrue(groupedCsv.contains("team,value"));
+                assertTrue(groupedCsv.contains("red,8.0"));
+                assertTrue(groupedCsv.contains("blue,6.0"));
+
+                JsonNode readArgs = JSON.createObjectNode().put("file", result.path("output_file").asText())
+                    .put("offset", 0).put("limit", 10);
+                Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+                read.setAccessible(true);
+                JsonNode readResult = (JsonNode) read.invoke(null, readArgs);
+                assertEquals(2, readResult.path("returned").asInt());
+                assertEquals("red", readResult.path("rows").get(0).get(0).asText());
+
+                JsonNode filterArgs = JSON.createObjectNode().put("file", result.path("output_file").asText())
+                    .put("column", "value").put("operator", ">=").put("value", "7");
+                Method filter = Main.class.getDeclaredMethod("filter", JsonNode.class);
+                filter.setAccessible(true);
+                JsonNode filtered = (JsonNode) filter.invoke(null, filterArgs);
+                assertEquals(1, filtered.path("rows_kept").asInt());
+                Files.deleteIfExists(Path.of(filtered.path("output_file").asText()));
+            } finally {
+                Files.deleteIfExists(groupedOutput);
+            }
 
             JsonNode countArgs = JSON.createObjectNode()
                 .put("file", csv.getFileName().toString())
