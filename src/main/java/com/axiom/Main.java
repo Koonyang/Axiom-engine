@@ -269,9 +269,9 @@ public final class Main {
         addTool(tools, "delete_dataset", "서버 입력 폴더의 CSV 파일 삭제", schema("file", "string"));
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
         addTool(tools, "group_dataset", "CSV 그룹별 집계 (count, sum, mean, min, max)", schema("file", "string", "group_column", "string", "numeric_column", "string", "operation", "string"));
-        addTool(tools, "read_dataset_chunk", "CSV 데이터를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
+        addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
-        addTool(tools, "filter_dataset", "CSV 행 필터링", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
+        addTool(tools, "filter_dataset", "CSV 행 필터링 (>, >=, <, <=, ==, != 또는 gt/gte/lt/lte/eq/ne)", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
         addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
         addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
         ObjectNode batchSchema = JSON.createObjectNode();
