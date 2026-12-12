@@ -681,8 +681,7 @@ public final class Main {
             if (!"count".equals(operation) && numericColumn.isBlank()) {
                 throw new IllegalArgumentException("count 이외의 연산에는 numeric_column이 필요합니다.");
             }
-            aggregations.add(new GroupAggregation(operation, numericColumn,
-                "count".equals(operation) ? "value" : "value"));
+            aggregations.add(new GroupAggregation(operation, numericColumn, "value"));
         }
         Set<String> outputNames = new HashSet<>();
         for (GroupAggregation aggregation : aggregations) {
