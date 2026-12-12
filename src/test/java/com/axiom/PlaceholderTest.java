@@ -192,6 +192,73 @@ class PlaceholderTest {
     }
 
     @Test
+    void groupDatasetSupportsMultipleAggregationsInSinglePass() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-multi-group-", ".csv");
+        try {
+            Files.writeString(csv,
+                "department,salary\nIT,4000\nHR,3000\nIT,5000\nHR,3500\nSales,4500\nIT,6000\n",
+                StandardCharsets.UTF_8);
+            ObjectNode args = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString())
+                .put("group_column", "department");
+            ArrayNode aggregations = args.putArray("aggregations");
+            aggregations.addObject().put("operation", "count");
+            for (String operation : List.of("sum", "mean", "min", "max")) {
+                aggregations.addObject().put("operation", operation).put("numeric_column", "salary");
+            }
+
+            Method aggregate = Main.class.getDeclaredMethod("groupDataset", JsonNode.class);
+            aggregate.setAccessible(true);
+            JsonNode result = (JsonNode) aggregate.invoke(null, args);
+            assertEquals(6, result.path("rows_processed").asInt());
+            assertEquals(3, result.path("group_count").asInt());
+            assertEquals(5, result.path("aggregations").size());
+
+            JsonNode it = result.path("groups").get(0);
+            assertEquals("IT", it.path("group").asText());
+            assertEquals(3, it.path("count").asInt());
+            assertEquals(15000.0, it.path("salary_sum").asDouble());
+            assertEquals(5000.0, it.path("salary_mean").asDouble());
+            assertEquals(4000.0, it.path("salary_min").asDouble());
+            assertEquals(6000.0, it.path("salary_max").asDouble());
+
+            JsonNode hr = result.path("groups").get(1);
+            assertEquals(2, hr.path("count").asInt());
+            assertEquals(6500.0, hr.path("salary_sum").asDouble());
+            assertEquals(3250.0, hr.path("salary_mean").asDouble());
+            assertEquals(3000.0, hr.path("salary_min").asDouble());
+            assertEquals(3500.0, hr.path("salary_max").asDouble());
+
+            JsonNode sales = result.path("groups").get(2);
+            assertEquals(1, sales.path("count").asInt());
+            assertEquals(4500.0, sales.path("salary_sum").asDouble());
+            assertEquals(4500.0, sales.path("salary_mean").asDouble());
+            assertEquals(4500.0, sales.path("salary_min").asDouble());
+            assertEquals(4500.0, sales.path("salary_max").asDouble());
+
+            Path output = Path.of(result.path("output_file").asText());
+            try {
+                String csvOutput = Files.readString(output, StandardCharsets.UTF_8);
+                assertTrue(csvOutput.startsWith("department,count,salary_sum,salary_mean,salary_min,salary_max"));
+                assertTrue(csvOutput.contains("IT,3,15000.0,5000.0,4000.0,6000.0"));
+                JsonNode readArgs = JSON.createObjectNode().put("file", result.path("output_file").asText())
+                    .put("offset", 0).put("limit", 10);
+                Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+                read.setAccessible(true);
+                JsonNode readResult = (JsonNode) read.invoke(null, readArgs);
+                assertEquals(3, readResult.path("returned").asInt());
+                assertEquals("department", readResult.path("columns").get(0).asText());
+            } finally {
+                Files.deleteIfExists(output);
+            }
+        } finally {
+            Files.deleteIfExists(csv);
+        }
+    }
+
+    @Test
     void readsCsvInBoundedPages() throws Exception {
         Path inputDir = Path.of("data/input");
         Files.createDirectories(inputDir);
