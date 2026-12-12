@@ -267,7 +267,7 @@ class PlaceholderTest {
         Path sorted = null;
         Path copied = null;
         try {
-            Files.writeString(csv, "name,score\\nAda,10\\nBob,2\\n", StandardCharsets.UTF_8);
+            Files.writeString(csv, "name,score\nAda,10\nBob,2\n", StandardCharsets.UTF_8);
             JsonNode sortArgs = JSON.createObjectNode().put("file", csv.getFileName().toString())
                 .put("column", "score").put("sort_type", "numeric").put("order", "desc");
             Method sort = Main.class.getDeclaredMethod("sortDataset", JsonNode.class);
