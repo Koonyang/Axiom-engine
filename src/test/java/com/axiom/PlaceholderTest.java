@@ -167,6 +167,7 @@ class PlaceholderTest {
                 .put("operation", "count");
             JsonNode counts = (JsonNode) aggregate.invoke(null, countArgs);
             assertEquals(2, counts.path("groups").get(0).path("value").asInt());
+            Files.deleteIfExists(Path.of(counts.path("output_file").asText()));
         } finally {
             Files.deleteIfExists(csv);
         }
