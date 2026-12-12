@@ -39,19 +39,19 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 ## MCP 도구
 - `calculate`: add, subtract, multiply, divide, power, modulo
 - `matrix_operation`: 최대 128×128 행렬 곱셈
-- `analyze_dataset`: CSV 숫자 열 요약 통계
+- `analyze_dataset`: CSV 숫자 열 요약 통계. JSON 통계와 함께 요약 CSV를 `data/output/`에 생성하고 행·열 메타데이터 반환
 - `group_dataset`: 지정한 열을 기준으로 그룹화하고 count, sum, mean, min, max 집계 (그룹 최대 1000개; 숫자 집계는 유효한 숫자 값만 사용). 기존 JSON 결과와 함께 `data/output/`에 CSV 결과 파일을 생성하며, 반환된 `output_file`을 `read_dataset_chunk` 및 `filter_dataset`의 입력으로 재사용 가능
 - `read_dataset_chunk`: CSV를 offset/limit으로 페이지 단위 조회 (한 번에 최대 500행)
-- `sort_dataset`: 지정한 열 기준으로 CSV 정렬 (text/numeric, asc/desc; 원본 유지)
-- `filter_dataset`: CSV 행 필터링
-- `transform_file`: 입력 파일 복사
+- `sort_dataset`: 입력 CSV 또는 처리 결과 CSV를 지정한 열 기준으로 정렬 (text/numeric, asc/desc; 원본 유지). 출력 파일과 행·열 메타데이터 반환
+- `filter_dataset`: 입력 CSV 또는 처리 결과 CSV의 행 필터링. 출력 파일, 행·열 메타데이터 및 최대 20행 미리보기 반환
+- `transform_file`: 입력 CSV 또는 처리 결과 CSV를 출력 폴더로 복사하고 행·열 메타데이터 반환 (열 값 변환은 아직 미지원)
 - `submit_batch`: 지원 도구(calculate, matrix_operation, analyze_dataset, group_dataset, read_dataset_chunk, sort_dataset, filter_dataset, transform_file)를 백그라운드에서 비동기 실행. `tool_name`과 `arguments`를 전달
 - `get_task_status`, `get_task_result`, `acknowledge_task`, `cancel_task`
 - `get_task_result`는 같은 결과를 여러 번 반환합니다. AI가 결과를 가져간 뒤 `acknowledge_task`를 호출하면 작업 기록이 즉시 삭제됩니다. 회수 확인을 놓친 완료 작업은 최대 30분의 임시 보관 후 정리됩니다.
 - `execute_code`: 별도 인증 Sandbox Worker를 통한 격리 Java 실행 (기본 비활성화)
 
 ## 현재 제한 및 보안
-이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `sort_dataset`은 25 MiB 파일 크기 제한 안에서 레코드를 메모리에 모아 정렬하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다.
+이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `analyze_dataset`, `group_dataset`, `filter_dataset`, `sort_dataset`은 결과 CSV를 `data/output/`에 생성하며, `read_dataset_chunk`와 후속 `filter_dataset`, `sort_dataset`, `group_dataset`, `transform_file`에서 이 파일을 재사용할 수 있습니다. 각 결과는 JSON 미리보기/통계와 함께 `output_file`, `output_rows`, `output_columns` 메타데이터를 제공합니다. `sort_dataset`은 25 MiB 파일 크기 제한 안에서 레코드를 메모리에 모아 정렬하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다.
 
 `execute_code`는 기본적으로 비활성화되어 있습니다. 실행은 별도 Sandbox Worker 프로세스가 담당하며, Axiom MCP 본체에는 Docker daemon 접근 권한을 부여하지 않습니다. 실행 컨테이너는 네트워크 차단, 메모리 128 MiB, CPU 0.5개, PID 32개, 읽기 전용 루트 파일시스템, 비특권 UID, capability 제거, no-new-privileges, 30초 이하 시간 제한을 적용합니다. 소스 파일만 읽기 전용으로 마운트하며 컴파일 결과는 임시 tmpfs에 생성합니다. 소스 크기는 64 KiB, 출력은 stdout/stderr는 각각 최대 64 KiB만 보관하며 초과 데이터는 버리면서 스트림을 계속 비웁니다. 컨테이너 파일 크기와 열린 파일 수도 제한합니다. Axiom 서비스가 Docker daemon에 접근할 수 없는 Render 배포에서는 이 기능을 활성화하지 마세요. Docker socket을 공개 인터넷이나 신뢰할 수 없는 컨테이너에 노출하면 안 됩니다.
 
