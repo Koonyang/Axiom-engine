@@ -1029,7 +1029,7 @@ public final class Main {
     private static Path readableDatasetFile(String name) {
         if (name.startsWith("data/output/")) {
             String filename = name.substring("data/output/".length());
-            if (filename.isBlank() || filename.contains("/") || filename.contains("\\\\")
+            if (filename.isBlank() || filename.contains("/") || filename.contains("\\")
                     || filename.equals(".") || filename.equals(".."))
                 throw new IllegalArgumentException("출력 파일은 data/output 바로 아래의 파일만 읽을 수 있습니다.");
             try {
