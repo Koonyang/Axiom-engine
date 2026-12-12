@@ -80,6 +80,22 @@ class PlaceholderTest {
             JsonNode score = result.path("numeric_columns").get(0);
             assertEquals("score", score.path("column").asText());
             assertEquals(7.5, score.path("mean").asDouble());
+            assertTrue(result.path("output_file").asText().startsWith("data/output/"));
+            assertEquals(1, result.path("output_rows").asInt());
+            assertEquals("column", result.path("output_columns").get(0).asText());
+            Path analysisOutput = Path.of(result.path("output_file").asText());
+            try {
+                String summary = Files.readString(analysisOutput, StandardCharsets.UTF_8);
+                assertTrue(summary.contains("score,2,7.5,5.0,10.0"));
+                JsonNode readArgs = JSON.createObjectNode().put("file", result.path("output_file").asText())
+                    .put("offset", 0).put("limit", 10);
+                Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+                read.setAccessible(true);
+                JsonNode page = (JsonNode) read.invoke(null, readArgs);
+                assertEquals("score", page.path("rows").get(0).get(0).asText());
+            } finally {
+                Files.deleteIfExists(analysisOutput);
+            }
         } finally {
             Files.deleteIfExists(csv);
         }
@@ -102,6 +118,8 @@ class PlaceholderTest {
             filter.setAccessible(true);
             JsonNode result = (JsonNode) filter.invoke(null, args);
             assertEquals(1, result.path("rows_kept").asInt());
+            assertEquals(1, result.path("output_rows").asInt());
+            assertEquals("name", result.path("output_columns").get(0).asText());
             output = Path.of(result.path("output_file").asText());
             String contents = Files.readString(output, StandardCharsets.UTF_8);
             assertTrue(contents.contains("\"Ada, Lovelace\""));
@@ -222,6 +240,8 @@ class PlaceholderTest {
             sort.setAccessible(true);
             JsonNode result = (JsonNode) sort.invoke(null, args);
             assertEquals(3, result.path("rows_sorted").asInt());
+            assertEquals(3, result.path("output_rows").asInt());
+            assertEquals("name", result.path("output_columns").get(0).asText());
             output = Path.of(result.path("output_file").asText());
             assertEquals(original, Files.readString(csv, StandardCharsets.UTF_8));
             try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
