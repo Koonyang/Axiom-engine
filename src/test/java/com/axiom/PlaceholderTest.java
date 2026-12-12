@@ -80,6 +80,22 @@ class PlaceholderTest {
             JsonNode score = result.path("numeric_columns").get(0);
             assertEquals("score", score.path("column").asText());
             assertEquals(7.5, score.path("mean").asDouble());
+            assertTrue(result.path("output_file").asText().startsWith("data/output/"));
+            assertEquals(1, result.path("output_rows").asInt());
+            assertEquals("column", result.path("output_columns").get(0).asText());
+            Path analysisOutput = Path.of(result.path("output_file").asText());
+            try {
+                String summary = Files.readString(analysisOutput, StandardCharsets.UTF_8);
+                assertTrue(summary.contains("score,2,7.5,5.0,10.0"));
+                JsonNode readArgs = JSON.createObjectNode().put("file", result.path("output_file").asText())
+                    .put("offset", 0).put("limit", 10);
+                Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+                read.setAccessible(true);
+                JsonNode page = (JsonNode) read.invoke(null, readArgs);
+                assertEquals("score", page.path("rows").get(0).get(0).asText());
+            } finally {
+                Files.deleteIfExists(analysisOutput);
+            }
         } finally {
             Files.deleteIfExists(csv);
         }
@@ -102,6 +118,8 @@ class PlaceholderTest {
             filter.setAccessible(true);
             JsonNode result = (JsonNode) filter.invoke(null, args);
             assertEquals(1, result.path("rows_kept").asInt());
+            assertEquals(1, result.path("output_rows").asInt());
+            assertEquals("name", result.path("output_columns").get(0).asText());
             output = Path.of(result.path("output_file").asText());
             String contents = Files.readString(output, StandardCharsets.UTF_8);
             assertTrue(contents.contains("\"Ada, Lovelace\""));
@@ -133,6 +151,33 @@ class PlaceholderTest {
             assertEquals(2, result.path("group_count").asInt());
             assertEquals(8.0, result.path("groups").get(0).path("value").asDouble());
             assertEquals(6.0, result.path("groups").get(1).path("value").asDouble());
+            assertTrue(result.path("output_file").asText().startsWith("data/output/"));
+            assertEquals(2, result.path("output_rows").asInt());
+            Path groupedOutput = Path.of(result.path("output_file").asText());
+            try {
+                String groupedCsv = Files.readString(groupedOutput, StandardCharsets.UTF_8);
+                assertTrue(groupedCsv.contains("team,value"));
+                assertTrue(groupedCsv.contains("red,8.0"));
+                assertTrue(groupedCsv.contains("blue,6.0"));
+
+                JsonNode readArgs = JSON.createObjectNode().put("file", result.path("output_file").asText())
+                    .put("offset", 0).put("limit", 10);
+                Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+                read.setAccessible(true);
+                JsonNode readResult = (JsonNode) read.invoke(null, readArgs);
+                assertEquals(2, readResult.path("returned").asInt());
+                assertEquals("red", readResult.path("rows").get(0).get(0).asText());
+
+                JsonNode filterArgs = JSON.createObjectNode().put("file", result.path("output_file").asText())
+                    .put("column", "value").put("operator", ">=").put("value", "7");
+                Method filter = Main.class.getDeclaredMethod("filter", JsonNode.class);
+                filter.setAccessible(true);
+                JsonNode filtered = (JsonNode) filter.invoke(null, filterArgs);
+                assertEquals(1, filtered.path("rows_kept").asInt());
+                Files.deleteIfExists(Path.of(filtered.path("output_file").asText()));
+            } finally {
+                Files.deleteIfExists(groupedOutput);
+            }
 
             JsonNode countArgs = JSON.createObjectNode()
                 .put("file", csv.getFileName().toString())
@@ -140,6 +185,7 @@ class PlaceholderTest {
                 .put("operation", "count");
             JsonNode counts = (JsonNode) aggregate.invoke(null, countArgs);
             assertEquals(2, counts.path("groups").get(0).path("value").asInt());
+            Files.deleteIfExists(Path.of(counts.path("output_file").asText()));
         } finally {
             Files.deleteIfExists(csv);
         }
@@ -194,6 +240,8 @@ class PlaceholderTest {
             sort.setAccessible(true);
             JsonNode result = (JsonNode) sort.invoke(null, args);
             assertEquals(3, result.path("rows_sorted").asInt());
+            assertEquals(3, result.path("output_rows").asInt());
+            assertEquals("name", result.path("output_columns").get(0).asText());
             output = Path.of(result.path("output_file").asText());
             assertEquals(original, Files.readString(csv, StandardCharsets.UTF_8));
             try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
@@ -210,6 +258,39 @@ class PlaceholderTest {
         }
     }
 
+
+    @Test
+    void chainsSortAndTransformFromGeneratedOutputFiles() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-chain-", ".csv");
+        Path sorted = null;
+        Path copied = null;
+        try {
+            Files.writeString(csv, "name,score\nAda,10\nBob,2\n", StandardCharsets.UTF_8);
+            JsonNode sortArgs = JSON.createObjectNode().put("file", csv.getFileName().toString())
+                .put("column", "score").put("sort_type", "numeric").put("order", "desc");
+            Method sort = Main.class.getDeclaredMethod("sortDataset", JsonNode.class);
+            sort.setAccessible(true);
+            JsonNode sortedResult = (JsonNode) sort.invoke(null, sortArgs);
+            sorted = Path.of(sortedResult.path("output_file").asText());
+
+            JsonNode transformArgs = JSON.createObjectNode().put("file", sortedResult.path("output_file").asText())
+                .put("output", "chain-copy-" + System.nanoTime() + ".csv");
+            Method transform = Main.class.getDeclaredMethod("transform", JsonNode.class);
+            transform.setAccessible(true);
+            JsonNode copiedResult = (JsonNode) transform.invoke(null, transformArgs);
+            copied = Path.of(copiedResult.path("output_file").asText());
+            assertEquals(2, copiedResult.path("output_rows").asInt());
+            assertEquals("name", copiedResult.path("output_columns").get(0).asText());
+            assertEquals(Files.readString(sorted, StandardCharsets.UTF_8),
+                Files.readString(copied, StandardCharsets.UTF_8));
+        } finally {
+            Files.deleteIfExists(csv);
+            if (sorted != null) Files.deleteIfExists(sorted);
+            if (copied != null) Files.deleteIfExists(copied);
+        }
+    }
 
     @Test
     void submitsNamedToolAsBackgroundTask() throws Exception {
