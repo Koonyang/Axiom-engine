@@ -607,7 +607,7 @@ public final class Main {
     }
 
     private static ObjectNode groupDataset(JsonNode a) throws IOException {
-        Path file = readableDatasetFile(requiredText(a, "file"));
+        Path file = inputFile(requiredText(a, "file"));
         requireCsvSize(file);
         String groupColumn = requiredText(a, "group_column");
         String numericColumn = a.path("numeric_column").asText("");
@@ -702,7 +702,7 @@ public final class Main {
     }
 
     private static ObjectNode readDatasetChunk(JsonNode a) throws IOException {
-        Path file = inputFile(requiredText(a, "file"));
+        Path file = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(file);
         JsonNode offsetNode = a.get("offset");
         JsonNode limitNode = a.get("limit");
