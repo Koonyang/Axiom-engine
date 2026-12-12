@@ -260,6 +260,39 @@ class PlaceholderTest {
 
 
     @Test
+    void chainsSortAndTransformFromGeneratedOutputFiles() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-chain-", ".csv");
+        Path sorted = null;
+        Path copied = null;
+        try {
+            Files.writeString(csv, "name,score\\nAda,10\\nBob,2\\n", StandardCharsets.UTF_8);
+            JsonNode sortArgs = JSON.createObjectNode().put("file", csv.getFileName().toString())
+                .put("column", "score").put("sort_type", "numeric").put("order", "desc");
+            Method sort = Main.class.getDeclaredMethod("sortDataset", JsonNode.class);
+            sort.setAccessible(true);
+            JsonNode sortedResult = (JsonNode) sort.invoke(null, sortArgs);
+            sorted = Path.of(sortedResult.path("output_file").asText());
+
+            JsonNode transformArgs = JSON.createObjectNode().put("file", sortedResult.path("output_file").asText())
+                .put("output", "chain-copy-" + System.nanoTime() + ".csv");
+            Method transform = Main.class.getDeclaredMethod("transform", JsonNode.class);
+            transform.setAccessible(true);
+            JsonNode copiedResult = (JsonNode) transform.invoke(null, transformArgs);
+            copied = Path.of(copiedResult.path("output_file").asText());
+            assertEquals(2, copiedResult.path("output_rows").asInt());
+            assertEquals("name", copiedResult.path("output_columns").get(0).asText());
+            assertEquals(Files.readString(sorted, StandardCharsets.UTF_8),
+                Files.readString(copied, StandardCharsets.UTF_8));
+        } finally {
+            Files.deleteIfExists(csv);
+            if (sorted != null) Files.deleteIfExists(sorted);
+            if (copied != null) Files.deleteIfExists(copied);
+        }
+    }
+
+    @Test
     void submitsNamedToolAsBackgroundTask() throws Exception {
         JsonNode args = JSON.createObjectNode()
             .put("tool_name", "calculate")
