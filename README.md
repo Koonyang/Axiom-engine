@@ -40,7 +40,7 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 - `calculate`: add, subtract, multiply, divide, power, modulo
 - `matrix_operation`: 최대 128×128 행렬 곱셈
 - `analyze_dataset`: CSV 숫자 열 요약 통계
-- `group_dataset`: 지정한 열을 기준으로 그룹화하고 count, sum, mean, min, max 집계 (그룹 최대 1000개; 숫자 집계는 유효한 숫자 값만 사용)
+- `group_dataset`: 지정한 열을 기준으로 그룹화하고 count, sum, mean, min, max 집계 (그룹 최대 1000개; 숫자 집계는 유효한 숫자 값만 사용). 기존 JSON 결과와 함께 `data/output/`에 CSV 결과 파일을 생성하며, 반환된 `output_file`을 `read_dataset_chunk` 및 `filter_dataset`의 입력으로 재사용 가능
 - `read_dataset_chunk`: CSV를 offset/limit으로 페이지 단위 조회 (한 번에 최대 500행)
 - `sort_dataset`: 지정한 열 기준으로 CSV 정렬 (text/numeric, asc/desc; 원본 유지)
 - `filter_dataset`: CSV 행 필터링
