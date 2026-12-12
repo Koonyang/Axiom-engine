@@ -607,7 +607,7 @@ public final class Main {
     }
 
     private static ObjectNode groupDataset(JsonNode a) throws IOException {
-        Path file = inputFile(requiredText(a, "file"));
+        Path file = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(file);
         String groupColumn = requiredText(a, "group_column");
         String numericColumn = a.path("numeric_column").asText("");
@@ -753,6 +753,7 @@ public final class Main {
         String col = requiredText(a, "column"), op = requiredText(a, "operator"), value = requiredText(a, "value");
         Path out = outputFile("filtered-" + UUID.randomUUID() + ".csv");
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        ArrayNode preview = JSON.createArrayNode();
         try (Reader reader = Files.newBufferedReader(in, StandardCharsets.UTF_8);
              CSVParser parser = inputFormat.parse(reader);
              Writer writer = Files.newBufferedWriter(out, StandardCharsets.UTF_8);
@@ -767,6 +768,11 @@ public final class Main {
                 checkCancellation();
                 if (idx < record.size() && compare(record.get(idx).trim(), op, value)) {
                     printer.printRecord(record);
+                    if (preview.size() < 20) {
+                        ObjectNode item = preview.addObject();
+                        for (int i = 0; i < headers.size(); i++)
+                            item.put(headers.get(i), i < record.size() ? record.get(i) : "");
+                    }
                     kept++;
                 }
             }
@@ -775,7 +781,12 @@ public final class Main {
             r.put("success", true);
             r.put("output_file", ROOT.relativize(out).toString());
             r.put("rows_kept", kept);
+            r.put("preview_limit", 20);
+            r.set("preview", preview);
             return r;
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(out);
+            throw e;
         }
     }
 
@@ -869,10 +880,20 @@ public final class Main {
     }
 
     private static boolean compare(String x, String op, String y) {
+        String normalized = switch (op.trim().toLowerCase(Locale.ROOT)) {
+            case "=", "==" -> "eq";
+            case "!=", "<>" -> "ne";
+            case ">" -> "gt";
+            case ">=" -> "gte";
+            case "<" -> "lt";
+            case "<=" -> "lte";
+            default -> op.trim().toLowerCase(Locale.ROOT);
+        };
         try {
             double a = Double.parseDouble(x), b = Double.parseDouble(y);
-            return switch (op) {
+            return switch (normalized) {
                 case "eq" -> a == b;
+                case "ne" -> a != b;
                 case "gt" -> a > b;
                 case "gte" -> a >= b;
                 case "lt" -> a < b;
@@ -880,8 +901,9 @@ public final class Main {
                 default -> false;
             };
         } catch (NumberFormatException e) {
-            return switch (op) {
+            return switch (normalized) {
                 case "eq" -> x.equals(y);
+                case "ne" -> !x.equals(y);
                 case "contains" -> x.contains(y);
                 default -> false;
             };
@@ -1002,6 +1024,28 @@ public final class Main {
         Future<JsonNode> f = TASKS.get(id);
         if (f == null) throw new IllegalArgumentException("작업을 찾을 수 없습니다.");
         return f;
+    }
+
+    private static Path readableDatasetFile(String name) {
+        if (name.startsWith("data/output/")) {
+            String filename = name.substring("data/output/".length());
+            if (filename.isBlank() || filename.contains("/") || filename.contains("\\\\")
+                    || filename.equals(".") || filename.equals(".."))
+                throw new IllegalArgumentException("출력 파일은 data/output 바로 아래의 파일만 읽을 수 있습니다.");
+            try {
+                Path outputRoot = OUTPUT.toRealPath();
+                Path p = OUTPUT.resolve(filename).normalize();
+                if (!p.startsWith(OUTPUT) || !Files.isRegularFile(p))
+                    throw new IllegalArgumentException("data/output 내부의 기존 파일만 읽을 수 있습니다.");
+                Path real = p.toRealPath();
+                if (!real.startsWith(outputRoot))
+                    throw new IllegalArgumentException("심볼릭 링크를 통한 출력 파일 접근은 허용되지 않습니다.");
+                return real;
+            } catch (IOException e) {
+                throw new IllegalArgumentException("출력 파일 경로를 확인할 수 없습니다.", e);
+            }
+        }
+        return inputFile(name);
     }
 
     private static Path inputFile(String name) {
