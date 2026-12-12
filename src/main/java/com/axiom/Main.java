@@ -268,7 +268,7 @@ public final class Main {
         addTool(tools, "upload_dataset", "CSV 텍스트를 서버 입력 폴더에 업로드", schema("file", "string", "content", "string"));
         addTool(tools, "delete_dataset", "서버 입력 폴더의 CSV 파일 삭제", schema("file", "string"));
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
-        addTool(tools, "group_dataset", "CSV 그룹별 집계 (count, sum, mean, min, max)", schema("file", "string", "group_column", "string", "numeric_column", "string", "operation", "string"));
+        addTool(tools, "group_dataset", "CSV 그룹별 다중 집계 (count, sum, mean, min, max)", groupSchema());
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
         addTool(tools, "filter_dataset", "CSV 행 필터링 (>, >=, <, <=, ==, != 또는 gt/gte/lt/lte/eq/ne)", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
@@ -299,6 +299,33 @@ public final class Main {
         for (int i = 0; i < pairs.length; i += 2) props.putObject(pairs[i]).put("type", pairs[i + 1]);
         ArrayNode req = s.putArray("required");
         for (int i = 0; i < pairs.length; i += 2) req.add(pairs[i]);
+        s.put("additionalProperties", false);
+        return s;
+    }
+
+    private static ObjectNode groupSchema() {
+        ObjectNode s = JSON.createObjectNode();
+        s.put("type", "object");
+        ObjectNode props = s.putObject("properties");
+        props.putObject("file").put("type", "string");
+        props.putObject("group_column").put("type", "string");
+        props.putObject("numeric_column").put("type", "string");
+        props.putObject("operation").put("type", "string");
+        ObjectNode aggregations = props.putObject("aggregations");
+        aggregations.put("type", "array");
+        aggregations.put("minItems", 1);
+        aggregations.put("maxItems", 10);
+        ObjectNode item = aggregations.putObject("items");
+        item.put("type", "object");
+        ObjectNode itemProps = item.putObject("properties");
+        itemProps.putObject("operation").put("type", "string");
+        itemProps.putObject("numeric_column").put("type", "string");
+        ArrayNode itemRequired = item.putArray("required");
+        itemRequired.add("operation");
+        item.put("additionalProperties", false);
+        ArrayNode required = s.putArray("required");
+        required.add("file");
+        required.add("group_column");
         s.put("additionalProperties", false);
         return s;
     }
@@ -626,13 +653,42 @@ public final class Main {
         Path file = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(file);
         String groupColumn = requiredText(a, "group_column");
-        String numericColumn = a.path("numeric_column").asText("");
-        String operation = requiredText(a, "operation").toLowerCase(Locale.ROOT);
-        if (!Set.of("count", "sum", "mean", "min", "max").contains(operation)) {
-            throw new IllegalArgumentException("지원 연산: count, sum, mean, min, max");
+        boolean multi = a.path("aggregations").isArray();
+        List<GroupAggregation> aggregations = new ArrayList<>();
+        if (multi) {
+            JsonNode requested = a.path("aggregations");
+            if (requested.isEmpty() || requested.size() > 10) {
+                throw new IllegalArgumentException("aggregations는 1~10개의 집계를 지정해야 합니다.");
+            }
+            for (JsonNode item : requested) {
+                String operation = requiredText(item, "operation").toLowerCase(Locale.ROOT);
+                String numericColumn = item.path("numeric_column").asText("").trim();
+                if (!Set.of("count", "sum", "mean", "min", "max").contains(operation)) {
+                    throw new IllegalArgumentException("지원 연산: count, sum, mean, min, max");
+                }
+                if (!"count".equals(operation) && numericColumn.isBlank()) {
+                    throw new IllegalArgumentException("count 이외의 연산에는 numeric_column이 필요합니다.");
+                }
+                String outputName = "count".equals(operation) ? "count" : numericColumn + "_" + operation;
+                aggregations.add(new GroupAggregation(operation, numericColumn, outputName));
+            }
+        } else {
+            String operation = requiredText(a, "operation").toLowerCase(Locale.ROOT);
+            String numericColumn = a.path("numeric_column").asText("").trim();
+            if (!Set.of("count", "sum", "mean", "min", "max").contains(operation)) {
+                throw new IllegalArgumentException("지원 연산: count, sum, mean, min, max");
+            }
+            if (!"count".equals(operation) && numericColumn.isBlank()) {
+                throw new IllegalArgumentException("count 이외의 연산에는 numeric_column이 필요합니다.");
+            }
+            aggregations.add(new GroupAggregation(operation, numericColumn,
+                "count".equals(operation) ? "value" : "value"));
         }
-        if (!"count".equals(operation) && numericColumn.isBlank()) {
-            throw new IllegalArgumentException("count 이외의 연산에는 numeric_column이 필요합니다.");
+        Set<String> outputNames = new HashSet<>();
+        for (GroupAggregation aggregation : aggregations) {
+            if (!outputNames.add(aggregation.outputName)) {
+                throw new IllegalArgumentException("중복된 집계 결과 열 이름입니다: " + aggregation.outputName);
+            }
         }
 
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
@@ -641,10 +697,13 @@ public final class Main {
             List<String> headers = parser.getHeaderNames();
             validateCsvHeaders(headers);
             int groupIndex = headers.indexOf(groupColumn);
-            int valueIndex = numericColumn.isBlank() ? -1 : headers.indexOf(numericColumn);
             if (groupIndex < 0) throw new IllegalArgumentException("그룹 열을 찾을 수 없습니다: " + groupColumn);
-            if (valueIndex < -1 || (!numericColumn.isBlank() && valueIndex < 0)) {
-                throw new IllegalArgumentException("숫자 열을 찾을 수 없습니다: " + numericColumn);
+            for (GroupAggregation aggregation : aggregations) {
+                aggregation.valueIndex = aggregation.numericColumn.isBlank()
+                    ? -1 : headers.indexOf(aggregation.numericColumn);
+                if (!"count".equals(aggregation.operation) && aggregation.valueIndex < 0) {
+                    throw new IllegalArgumentException("숫자 열을 찾을 수 없습니다: " + aggregation.numericColumn);
+                }
             }
 
             final int maxGroups = 1000;
@@ -663,50 +722,78 @@ public final class Main {
                     groups.put(key, acc);
                 }
                 acc.rows++;
-                if (valueIndex >= 0 && valueIndex < record.size()) {
+                for (GroupAggregation aggregation : aggregations) {
+                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.size()) continue;
                     try {
-                        double value = Double.parseDouble(record.get(valueIndex).trim());
+                        double value = Double.parseDouble(record.get(aggregation.valueIndex).trim());
                         if (Double.isFinite(value)) {
-                            acc.sum += value;
-                            acc.min = Math.min(acc.min, value);
-                            acc.max = Math.max(acc.max, value);
-                            acc.numericCount++;
+                            NumericAccumulator metric = acc.metrics.computeIfAbsent(
+                                aggregation.outputName, ignored -> new NumericAccumulator());
+                            metric.sum += value;
+                            metric.min = Math.min(metric.min, value);
+                            metric.max = Math.max(metric.max, value);
+                            metric.count++;
                         }
                     } catch (NumberFormatException ignored) { }
                 }
             }
 
             ArrayNode results = JSON.createArrayNode();
+            List<String> outputColumns = new ArrayList<>();
+            outputColumns.add(groupColumn);
+            if (multi) {
+                for (GroupAggregation aggregation : aggregations) outputColumns.add(aggregation.outputName);
+            } else {
+                outputColumns.add("value");
+            }
             for (Map.Entry<String, GroupAccumulator> entry : groups.entrySet()) {
                 GroupAccumulator acc = entry.getValue();
-                if (!"count".equals(operation) && acc.numericCount == 0) continue;
+                boolean hasAnyNumericValues = aggregations.stream()
+                    .filter(item -> !"count".equals(item.operation))
+                    .anyMatch(item -> acc.metrics.containsKey(item.outputName)
+                        && acc.metrics.get(item.outputName).count > 0);
+                if (!multi && !"count".equals(aggregations.get(0).operation) && !hasAnyNumericValues) continue;
                 ObjectNode item = results.addObject();
                 item.put("group", entry.getKey());
-                if ("count".equals(operation)) {
-                    item.put("value", acc.rows);
-                } else {
-                    double value = switch (operation) {
-                        case "sum" -> acc.sum;
-                        case "mean" -> acc.sum / acc.numericCount;
-                        case "min" -> acc.min;
-                        case "max" -> acc.max;
+                for (GroupAggregation aggregation : aggregations) {
+                    if ("count".equals(aggregation.operation)) {
+                        item.put(multi ? aggregation.outputName : "value", acc.rows);
+                        continue;
+                    }
+                    NumericAccumulator metric = acc.metrics.get(aggregation.outputName);
+                    if (metric == null || metric.count == 0) {
+                        if (multi) item.putNull(aggregation.outputName);
+                        continue;
+                    }
+                    double value = switch (aggregation.operation) {
+                        case "sum" -> metric.sum;
+                        case "mean" -> metric.sum / metric.count;
+                        case "min" -> metric.min;
+                        case "max" -> metric.max;
                         default -> throw new IllegalStateException("Unexpected operation");
                     };
                     if (!Double.isFinite(value)) {
                         throw new IllegalArgumentException("집계 결과가 유효한 숫자 범위를 벗어났습니다.");
                     }
-                    item.put("value", value);
-                    item.put("numeric_count", acc.numericCount);
+                    item.put(multi ? aggregation.outputName : "value", value);
+                    if (!multi) item.put("numeric_count", metric.count);
                 }
             }
+
             Path output = outputFile("grouped-" + UUID.randomUUID() + ".csv");
             try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                  CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-                printer.printRecord(groupColumn, "value");
+                printer.printRecord(outputColumns);
                 for (JsonNode item : results) {
                     checkCancellation();
-                    printer.printRecord(item.path("group").asText(), item.path("value").asText());
+                    List<String> row = new ArrayList<>();
+                    row.add(item.path("group").asText());
+                    for (int i = 1; i < outputColumns.size(); i++) {
+                        JsonNode value = item.get(multi ? outputColumns.get(i) : "value");
+                        row.add(value == null || value.isNull() ? "" : value.asText());
+                    }
+                    printer.printRecord(row);
                 }
             } catch (IOException | RuntimeException e) {
                 Files.deleteIfExists(output);
@@ -717,21 +804,48 @@ public final class Main {
             result.put("success", true);
             result.put("rows_processed", rows);
             result.put("group_count", groups.size());
-            result.put("operation", operation);
+            if (multi) {
+                ArrayNode descriptions = result.putArray("aggregations");
+                for (GroupAggregation aggregation : aggregations) {
+                    ObjectNode description = descriptions.addObject();
+                    description.put("operation", aggregation.operation);
+                    if (!aggregation.numericColumn.isBlank()) description.put("numeric_column", aggregation.numericColumn);
+                    description.put("output_column", aggregation.outputName);
+                }
+            } else {
+                result.put("operation", aggregations.get(0).operation);
+            }
             result.set("groups", results);
             result.put("output_file", ROOT.relativize(output).toString());
             result.put("output_rows", results.size());
-            result.set("output_columns", JSON.valueToTree(List.of(groupColumn, "value")));
+            result.set("output_columns", JSON.valueToTree(outputColumns));
             return result;
         }
     }
 
-    private static final class GroupAccumulator {
-        long rows;
-        long numericCount;
+    private static final class GroupAggregation {
+        final String operation;
+        final String numericColumn;
+        final String outputName;
+        int valueIndex = -1;
+
+        GroupAggregation(String operation, String numericColumn, String outputName) {
+            this.operation = operation;
+            this.numericColumn = numericColumn;
+            this.outputName = outputName;
+        }
+    }
+
+    private static final class NumericAccumulator {
+        long count;
         double sum;
         double min = Double.POSITIVE_INFINITY;
         double max = Double.NEGATIVE_INFINITY;
+    }
+
+    private static final class GroupAccumulator {
+        long rows;
+        final Map<String, NumericAccumulator> metrics = new HashMap<>();
     }
 
     private static ObjectNode readDatasetChunk(JsonNode a) throws IOException {
