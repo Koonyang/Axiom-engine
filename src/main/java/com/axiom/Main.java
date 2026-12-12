@@ -607,7 +607,7 @@ public final class Main {
     }
 
     private static ObjectNode groupDataset(JsonNode a) throws IOException {
-        Path file = inputFile(requiredText(a, "file"));
+        Path file = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(file);
         String groupColumn = requiredText(a, "group_column");
         String numericColumn = a.path("numeric_column").asText("");
@@ -683,12 +683,29 @@ public final class Main {
                     item.put("numeric_count", acc.numericCount);
                 }
             }
+            Path output = outputFile("grouped-" + UUID.randomUUID() + ".csv");
+            try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                 CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+                printer.printRecord(groupColumn, "value");
+                for (JsonNode item : results) {
+                    checkCancellation();
+                    printer.printRecord(item.path("group").asText(), item.path("value").asText());
+                }
+            } catch (IOException | RuntimeException e) {
+                Files.deleteIfExists(output);
+                throw e;
+            }
+
             ObjectNode result = JSON.createObjectNode();
             result.put("success", true);
             result.put("rows_processed", rows);
             result.put("group_count", groups.size());
             result.put("operation", operation);
             result.set("groups", results);
+            result.put("output_file", ROOT.relativize(output).toString());
+            result.put("output_rows", results.size());
+            result.set("output_columns", JSON.valueToTree(List.of(groupColumn, "value")));
             return result;
         }
     }
@@ -748,7 +765,7 @@ public final class Main {
     }
 
     private static ObjectNode filter(JsonNode a) throws IOException {
-        Path in = inputFile(requiredText(a, "file"));
+        Path in = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(in);
         String col = requiredText(a, "column"), op = requiredText(a, "operator"), value = requiredText(a, "value");
         Path out = outputFile("filtered-" + UUID.randomUUID() + ".csv");
