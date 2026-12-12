@@ -45,7 +45,8 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 - `sort_dataset`: 입력 CSV 또는 처리 결과 CSV를 지정한 열 기준으로 정렬 (text/numeric, asc/desc; 원본 유지). 출력 파일과 행·열 메타데이터 반환
 - `filter_dataset`: 입력 CSV 또는 처리 결과 CSV의 행 필터링. 출력 파일, 행·열 메타데이터 및 최대 20행 미리보기 반환
 - `transform_file`: 입력 CSV 또는 처리 결과 CSV를 출력 폴더로 복사하고 행·열 메타데이터 반환 (열 값 변환은 아직 미지원)
-- `submit_batch`: 지원 도구(calculate, matrix_operation, analyze_dataset, group_dataset, read_dataset_chunk, sort_dataset, filter_dataset, transform_file)를 백그라운드에서 비동기 실행. `tool_name`과 `arguments`를 전달
+- `add_column_dataset`: 입력 CSV 또는 처리 결과 CSV의 숫자 열에 상수를 더하기/빼기/곱하기/나누기해 새 열을 추가한 CSV 생성. 기존 열은 보존하고 숫자가 아닌 값, 중복 열 이름, 0 나누기, 비유한 결과는 오류 처리
+- `submit_batch`: 지원 도구(calculate, matrix_operation, analyze_dataset, group_dataset, read_dataset_chunk, sort_dataset, filter_dataset, transform_file, add_column_dataset)를 백그라운드에서 비동기 실행. `tool_name`과 `arguments`를 전달
 - `get_task_status`, `get_task_result`, `acknowledge_task`, `cancel_task`
 - `get_task_result`는 같은 결과를 여러 번 반환합니다. AI가 결과를 가져간 뒤 `acknowledge_task`를 호출하면 작업 기록이 즉시 삭제됩니다. 회수 확인을 놓친 완료 작업은 최대 30분의 임시 보관 후 정리됩니다.
 - `execute_code`: 별도 인증 Sandbox Worker를 통한 격리 Java 실행 (기본 비활성화)
