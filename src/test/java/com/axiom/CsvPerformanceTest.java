@@ -13,7 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -129,12 +128,16 @@ class CsvPerformanceTest {
         long targetBytes = targetMiB * 1024L * 1024L;
         String payload = "x".repeat(96);
         try (var writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
-            writer.write("id,department,score,payload\n");
+            String header = "id,department,score,payload\n";
+            writer.write(header);
+            long generatedBytes = header.length(); // Dataset is ASCII, so chars equal UTF-8 bytes.
             long row = 0;
-            while (Files.size(input) < targetBytes) {
+            while (generatedBytes < targetBytes) {
                 int department = (int) (row % 10);
                 int score = (int) (row % 10000);
-                writer.write(row + ",D" + department + "," + score + "," + payload + "\n");
+                String line = row + ",D" + department + "," + score + "," + payload + "\n";
+                writer.write(line);
+                generatedBytes += line.length();
                 row++;
             }
         } catch (Exception e) {
