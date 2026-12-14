@@ -1116,6 +1116,7 @@ public final class Main {
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
 
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        Files.createDirectories(OUTPUT);
         Path tempDir = Files.createTempDirectory(OUTPUT, "sort-runs-");
         List<Path> runFiles = new ArrayList<>();
         List<SortRunCursor> cursors = new ArrayList<>();
