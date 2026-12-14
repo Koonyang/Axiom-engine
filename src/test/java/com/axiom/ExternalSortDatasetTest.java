@@ -1,0 +1,122 @@
+package com.axiom;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVRecord;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ExternalSortDatasetTest {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Test
+    void numericDescendingSortUsesMultipleRunsAndPreservesStableOrder() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        Path input = Files.createTempFile(Path.of("data/input"), "external-sort-", ".csv");
+        Path output = null;
+        try {
+            try (var writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
+                writer.write("id,score\n");
+                for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "\n");
+            }
+
+            ObjectNode result = invokeSort(input, "score", "numeric", "desc");
+            assertEquals(10025, result.path("rows_sorted").asInt());
+            assertEquals("external_merge_sort", result.path("sort_algorithm").asText());
+            assertTrue(result.path("sort_runs").asInt() >= 3);
+            output = Path.of(result.path("output_file").asText());
+
+            int previousScore = Integer.MAX_VALUE;
+            int previousIdForScore = -1;
+            long count = 0;
+            try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
+                 CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+                for (CSVRecord row : parser) {
+                    int id = Integer.parseInt(row.get("id"));
+                    int score = Integer.parseInt(row.get("score"));
+                    assertTrue(score <= previousScore, "numeric values must be descending");
+                    if (score == previousScore) {
+                        assertTrue(id > previousIdForScore, "equal keys must retain source order");
+                    } else {
+                        previousIdForScore = -1;
+                    }
+                    previousScore = score;
+                    previousIdForScore = id;
+                    count++;
+                }
+            }
+            assertEquals(10025, count);
+            try (var paths = Files.list(Path.of("data/output"))) {
+                assertFalse(paths.anyMatch(p -> p.getFileName().toString().startsWith("sort-runs-")),
+                    "temporary sort directories must be removed");
+            }
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
+    void textAscendingSortIsCaseInsensitiveAndStable() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        Path input = Files.createTempFile(Path.of("data/input"), "external-sort-text-", ".csv");
+        Path output = null;
+        try {
+            Files.writeString(input, "id,label\n0,b\n1,A\n2,a\n3,B\n4,c\n", StandardCharsets.UTF_8);
+            ObjectNode result = invokeSort(input, "label", "text", "asc");
+            output = Path.of(result.path("output_file").asText());
+            List<String> ids = new ArrayList<>();
+            try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
+                 CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+                for (CSVRecord row : parser) ids.add(row.get("id"));
+            }
+            assertEquals(List.of("1", "2", "0", "3", "4"), ids);
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
+    void numericSortRejectsNonNumericValuesAndCleansTemporaryFiles() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        Path input = Files.createTempFile(Path.of("data/input"), "external-sort-invalid-", ".csv");
+        try {
+            Files.writeString(input, "id,score\n1,10\n2,not-a-number\n", StandardCharsets.UTF_8);
+            InvocationTargetException error = assertThrows(InvocationTargetException.class,
+                () -> invokeSort(input, "score", "numeric", "asc"));
+            assertInstanceOf(IllegalArgumentException.class, error.getCause());
+            try (var paths = Files.list(Path.of("data/output"))) {
+                assertFalse(paths.anyMatch(p -> p.getFileName().toString().startsWith("sort-runs-")));
+            }
+        } finally {
+            Files.deleteIfExists(input);
+        }
+    }
+
+    private static ObjectNode invokeSort(Path input, String column, String type, String order) throws Exception {
+        Method method = Main.class.getDeclaredMethod("sortDataset", JsonNode.class);
+        method.setAccessible(true);
+        ObjectNode args = JSON.createObjectNode()
+            .put("file", input.getFileName().toString())
+            .put("column", column)
+            .put("sort_type", type)
+            .put("order", order);
+        return (ObjectNode) method.invoke(null, args);
+    }
+}
