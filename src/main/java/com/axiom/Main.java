@@ -449,22 +449,21 @@ public final class Main {
             result.put("group_count_correct", actualGroups == 10);
             rememberOutput(generatedOutputs, grouped);
 
-            if (sizeMiB == 5) {
-                ObjectNode sortArgs = JSON.createObjectNode().put("file", filename)
-                    .put("column", "score").put("sort_type", "numeric").put("order", "desc");
-                beforeHeap = usedHeap();
-                started = System.nanoTime();
-                ObjectNode sorted = sortDataset(sortArgs);
-                addMeasurement(measurements, "sort", started, beforeHeap, usedHeap(), sorted);
-                long sortedRows = sorted.path("rows_sorted").asLong(-1);
-                result.put("sort_rows_actual", sortedRows);
-                result.put("sort_correct", sortedRows == rows);
-                rememberOutput(generatedOutputs, sorted);
-            } else {
-                result.put("sort_skipped", true);
-                result.put("sort_skip_reason", "20 MiB 정렬은 Render Free 메모리 부담을 피하기 위해 생략합니다. sort_dataset은 전체 행을 메모리에 적재합니다.");
-                result.put("sort_correct", true);
-            }
+            ObjectNode sortArgs = JSON.createObjectNode().put("file", filename)
+                .put("column", "score").put("sort_type", "numeric").put("order", "desc");
+            beforeHeap = usedHeap();
+            started = System.nanoTime();
+            ObjectNode sorted = sortDataset(sortArgs);
+            addMeasurement(measurements, "sort", started, beforeHeap, usedHeap(), sorted);
+            long sortedRows = sorted.path("rows_sorted").asLong(-1);
+            boolean sortOrderCorrect = isSortedCsv(ROOT.resolve(sorted.path("output_file").asText()).normalize(),
+                "score", "numeric", "desc");
+            result.put("sort_rows_actual", sortedRows);
+            result.put("sort_order_correct", sortOrderCorrect);
+            result.put("sort_correct", sortedRows == rows && sortOrderCorrect);
+            result.put("sort_algorithm", sorted.path("sort_algorithm").asText());
+            result.put("sort_runs", sorted.path("sort_runs").asInt());
+            rememberOutput(generatedOutputs, sorted);
 
             ObjectNode readArgs = JSON.createObjectNode().put("file", filename).put("offset", 0).put("limit", 10);
             beforeHeap = usedHeap();
@@ -487,6 +486,24 @@ public final class Main {
             }
             Files.deleteIfExists(input);
         }
+    }
+
+    private static boolean isSortedCsv(Path file, String column, String sortType, String order) throws IOException {
+        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8); CSVParser parser = format.parse(reader)) {
+            List<String> headers = parser.getHeaderNames();
+            int index = headers.indexOf(column);
+            if (index < 0) return false;
+            String previous = null;
+            for (CSVRecord record : parser) {
+                checkCancellation();
+                String current = index < record.size() ? record.get(index) : "";
+                if ("numeric".equals(sortType)) parseFiniteSortNumber(current);
+                if (previous != null && compareSortValues(previous, current, sortType, order) > 0) return false;
+                previous = current;
+            }
+            return true;
+        } catch (IllegalArgumentException e) { return false; }
     }
 
     private static long usedHeap() {
@@ -1085,6 +1102,8 @@ public final class Main {
     }
 
 
+    private static final int SORT_CHUNK_ROWS = 5000;
+
     private static ObjectNode sortDataset(JsonNode a) throws IOException {
         Path input = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(input);
@@ -1097,64 +1116,148 @@ public final class Main {
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
 
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
-        List<String[]> rows = new ArrayList<>();
+        Path tempDir = Files.createTempDirectory(OUTPUT, "sort-runs-");
+        List<Path> runFiles = new ArrayList<>();
+        List<SortRunCursor> cursors = new ArrayList<>();
+        Path output = null;
         List<String> headers;
         int columnIndex;
-        try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
-             CSVParser parser = inputFormat.parse(reader)) {
-            headers = parser.getHeaderNames();
-            validateCsvHeaders(headers);
-            columnIndex = headers.indexOf(column);
-            if (columnIndex < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
-            for (CSVRecord record : parser) {
-                checkCancellation();
-                String[] row = new String[headers.size()];
-                for (int i = 0; i < headers.size(); i++) row[i] = i < record.size() ? record.get(i) : "";
-                rows.add(row);
+        long rowsSorted = 0;
+        try {
+            try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
+                 CSVParser parser = inputFormat.parse(reader)) {
+                headers = parser.getHeaderNames();
+                validateCsvHeaders(headers);
+                columnIndex = headers.indexOf(column);
+                if (columnIndex < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
+                List<String[]> chunk = new ArrayList<>(SORT_CHUNK_ROWS);
+                for (CSVRecord record : parser) {
+                    checkCancellation();
+                    String[] row = new String[headers.size()];
+                    for (int i = 0; i < headers.size(); i++) row[i] = i < record.size() ? record.get(i) : "";
+                    if ("numeric".equals(sortType)) parseFiniteSortNumber(row[columnIndex]);
+                    chunk.add(row);
+                    if (chunk.size() >= SORT_CHUNK_ROWS) {
+                        runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
+                        chunk = new ArrayList<>(SORT_CHUNK_ROWS);
+                    }
+                }
+                if (!chunk.isEmpty()) runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
             }
-        }
 
-        Comparator<String[]> comparator;
-        if ("numeric".equals(sortType)) {
-            double[] values = new double[rows.size()];
-            for (int i = 0; i < rows.size(); i++) {
-                checkCancellation();
-                String value = rows.get(i)[columnIndex].trim();
-                try {
-                    values[i] = Double.parseDouble(value);
-                    if (!Double.isFinite(values[i])) throw new NumberFormatException();
-                } catch (NumberFormatException e) {
-                    throw new IllegalArgumentException("숫자 정렬 열에 숫자가 아닌 값이 있습니다: " + value);
+            output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
+            final int sortIndex = columnIndex;
+            PriorityQueue<SortRunCursor> queue = new PriorityQueue<>((left, right) -> {
+                int compared = compareSortValues(left.row[sortIndex], right.row[sortIndex], sortType, order);
+                return compared != 0 ? compared : Integer.compare(left.runIndex, right.runIndex);
+            });
+            for (int i = 0; i < runFiles.size(); i++) {
+                SortRunCursor cursor = new SortRunCursor(i, runFiles.get(i), headers.size());
+                cursors.add(cursor);
+                if (cursor.row != null) queue.add(cursor);
+            }
+            try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                 CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+                printer.printRecord(headers);
+                while (!queue.isEmpty()) {
+                    checkCancellation();
+                    SortRunCursor cursor = queue.poll();
+                    printer.printRecord((Object[]) cursor.row);
+                    rowsSorted++;
+                    cursor.advance();
+                    if (cursor.row != null) queue.add(cursor);
                 }
             }
-            Map<String, Double> numericValues = new HashMap<>();
-            for (int i = 0; i < rows.size(); i++) numericValues.put(rows.get(i)[columnIndex].trim(), values[i]);
-            comparator = Comparator.comparingDouble(row -> numericValues.get(row[columnIndex].trim()));
-        } else {
-            comparator = Comparator.comparing(row -> row[columnIndex], String.CASE_INSENSITIVE_ORDER);
+            ObjectNode result = JSON.createObjectNode();
+            result.put("success", true);
+            result.put("output_file", ROOT.relativize(output).toString());
+            result.put("rows_sorted", rowsSorted);
+            result.put("output_rows", rowsSorted);
+            result.set("output_columns", JSON.valueToTree(headers));
+            result.put("column", column);
+            result.put("sort_type", sortType);
+            result.put("order", order);
+            result.put("sort_algorithm", "external_merge_sort");
+            result.put("sort_chunk_rows", SORT_CHUNK_ROWS);
+            result.put("sort_runs", runFiles.size());
+            return result;
+        } catch (IOException | RuntimeException e) {
+            if (output != null) try { Files.deleteIfExists(output); } catch (IOException ignored) { }
+            throw e;
+        } finally {
+            for (SortRunCursor cursor : cursors) try { cursor.close(); } catch (IOException ignored) { }
+            for (Path run : runFiles) try { Files.deleteIfExists(run); } catch (IOException ignored) { }
+            try (var paths = Files.walk(tempDir)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                    try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+                });
+            } catch (IOException ignored) { }
         }
-        if ("desc".equals(order)) comparator = comparator.reversed();
-        rows.sort(comparator);
+    }
 
-        Path output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
-        try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8);
+    private static Path writeSortRun(Path tempDir, List<String> headers, List<String[]> rows,
+                                     int columnIndex, String sortType, String order) throws IOException {
+        rows.sort((left, right) -> compareSortValues(left[columnIndex], right[columnIndex], sortType, order));
+        Path run = Files.createTempFile(tempDir, "run-", ".csv");
+        try (Writer writer = Files.newBufferedWriter(run, StandardCharsets.UTF_8);
              CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
             printer.printRecord(headers);
-            for (String[] row : rows) printer.printRecord((Object[]) row);
+            for (String[] row : rows) { checkCancellation(); printer.printRecord((Object[]) row); }
         } catch (IOException | RuntimeException e) {
-            Files.deleteIfExists(output);
+            Files.deleteIfExists(run);
             throw e;
         }
-        ObjectNode result = JSON.createObjectNode();
-        result.put("success", true);
-        result.put("output_file", ROOT.relativize(output).toString());
-        result.put("rows_sorted", rows.size());
-        result.put("output_rows", rows.size());
-        result.set("output_columns", JSON.valueToTree(headers));
-        result.put("column", column);
-        result.put("sort_type", sortType);
-        result.put("order", order);
-        return result;
+        return run;
+    }
+
+    private static double parseFiniteSortNumber(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        try {
+            double parsed = Double.parseDouble(value);
+            if (!Double.isFinite(parsed)) throw new NumberFormatException();
+            return parsed;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("숫자 정렬 열에 숫자가 아닌 값이 있습니다: " + value);
+        }
+    }
+
+    private static int compareSortValues(String left, String right, String sortType, String order) {
+        int compared = "numeric".equals(sortType)
+            ? Double.compare(parseFiniteSortNumber(left), parseFiniteSortNumber(right))
+            : String.CASE_INSENSITIVE_ORDER.compare(left, right);
+        return "desc".equals(order) ? -compared : compared;
+    }
+
+    private static final class SortRunCursor implements AutoCloseable {
+        final int runIndex;
+        final CSVParser parser;
+        final Iterator<CSVRecord> records;
+        final int columnCount;
+        String[] row;
+
+        SortRunCursor(int runIndex, Path file, int columnCount) throws IOException {
+            this.runIndex = runIndex;
+            this.columnCount = columnCount;
+            Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+            try {
+                this.parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader);
+                this.records = parser.iterator();
+                advance();
+            } catch (RuntimeException | IOException e) {
+                try { reader.close(); } catch (IOException ignored) { }
+                throw e;
+            }
+        }
+
+        void advance() {
+            if (!records.hasNext()) { row = null; return; }
+            CSVRecord record = records.next();
+            row = new String[columnCount];
+            for (int i = 0; i < columnCount; i++) row[i] = i < record.size() ? record.get(i) : "";
+        }
+
+        @Override public void close() throws IOException { parser.close(); }
     }
 
     private static void requireCsvSize(Path file) throws IOException {
