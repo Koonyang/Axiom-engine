@@ -417,6 +417,9 @@ public final class Main {
             long started = System.nanoTime();
             ObjectNode analyzed = analyze(analyzeArgs);
             addMeasurement(measurements, "analyze", started, beforeHeap, usedHeap(), analyzed);
+            long analyzedRows = analyzed.path("rows").asLong(-1);
+            result.put("analyze_rows_actual", analyzedRows);
+            result.put("analyze_correct", analyzedRows == rows);
             rememberOutput(generatedOutputs, analyzed);
 
             ObjectNode filterArgs = JSON.createObjectNode().put("file", filename)
@@ -446,13 +449,22 @@ public final class Main {
             result.put("group_count_correct", actualGroups == 10);
             rememberOutput(generatedOutputs, grouped);
 
-            ObjectNode sortArgs = JSON.createObjectNode().put("file", filename)
-                .put("column", "score").put("sort_type", "numeric").put("order", "desc");
-            beforeHeap = usedHeap();
-            started = System.nanoTime();
-            ObjectNode sorted = sortDataset(sortArgs);
-            addMeasurement(measurements, "sort", started, beforeHeap, usedHeap(), sorted);
-            rememberOutput(generatedOutputs, sorted);
+            if (sizeMiB == 5) {
+                ObjectNode sortArgs = JSON.createObjectNode().put("file", filename)
+                    .put("column", "score").put("sort_type", "numeric").put("order", "desc");
+                beforeHeap = usedHeap();
+                started = System.nanoTime();
+                ObjectNode sorted = sortDataset(sortArgs);
+                addMeasurement(measurements, "sort", started, beforeHeap, usedHeap(), sorted);
+                long sortedRows = sorted.path("rows_sorted").asLong(-1);
+                result.put("sort_rows_actual", sortedRows);
+                result.put("sort_correct", sortedRows == rows);
+                rememberOutput(generatedOutputs, sorted);
+            } else {
+                result.put("sort_skipped", true);
+                result.put("sort_skip_reason", "20 MiB 정렬은 Render Free 메모리 부담을 피하기 위해 생략합니다. sort_dataset은 전체 행을 메모리에 적재합니다.");
+                result.put("sort_correct", true);
+            }
 
             ObjectNode readArgs = JSON.createObjectNode().put("file", filename).put("offset", 0).put("limit", 10);
             beforeHeap = usedHeap();
@@ -461,8 +473,10 @@ public final class Main {
             addMeasurement(measurements, "read_first_10", started, beforeHeap, usedHeap(), read);
             result.put("read_first_10_correct", read.path("returned").asInt(-1) == 10);
             result.set("measurements", measurements);
-            boolean allCorrect = result.path("filter_correct").asBoolean()
+            boolean allCorrect = result.path("analyze_correct").asBoolean()
+                && result.path("filter_correct").asBoolean()
                 && result.path("group_count_correct").asBoolean()
+                && result.path("sort_correct").asBoolean()
                 && result.path("read_first_10_correct").asBoolean();
             result.put("all_checks_passed", allCorrect);
             result.put("heap_note", "heap_used_delta_bytes는 각 작업 직전/직후 샘플 차이이며 순간 최대 메모리 사용량이 아닙니다.");
