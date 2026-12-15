@@ -273,7 +273,7 @@ public final class Main {
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
         addTool(tools, "filter_dataset", "CSV 행 필터링 (>, >=, <, <=, ==, != 또는 gt/gte/lt/lte/eq/ne)", schema("file", "string", "column", "string", "operator", "string", "value", "string"));
-        addTool(tools, "transform_file", "CSV 파일 복사 및 출력", schema("file", "string", "output", "string"));
+        addTool(tools, "transform_file", "CSV 열 선택·제거·이름 변경 후 새 파일 생성", transformSchema());
         addTool(tools, "add_column_dataset", "기존 숫자 열에 상수를 더하거나 빼거나 곱하거나 나눠 새 열을 생성", schema("file", "string", "new_column", "string", "source_column", "string", "operation", "string", "value", "number"));
         addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
         ObjectNode batchSchema = JSON.createObjectNode();
@@ -1397,27 +1397,113 @@ public final class Main {
         if (name.contains("/") || name.contains("\\") || name.contains(".."))
             throw new IllegalArgumentException("출력 파일명만 지정할 수 있습니다.");
         Path out = outputFile(name);
-        Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
-        try (Reader reader = Files.newBufferedReader(out, StandardCharsets.UTF_8);
-             CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
-            List<String> headers = parser.getHeaderNames();
-            validateCsvHeaders(headers);
-            long rows = 0;
-            for (CSVRecord record : parser) {
-                checkCancellation();
-                rows++;
+        List<String> selected = new ArrayList<>();
+        List<String> dropped = new ArrayList<>();
+        Map<String, String> renamed = new LinkedHashMap<>();
+        if (a.has("select_columns")) {
+            JsonNode values = a.path("select_columns");
+            if (!values.isArray() || values.isEmpty())
+                throw new IllegalArgumentException("select_columns는 비어 있지 않은 배열이어야 합니다.");
+            for (JsonNode value : values) {
+                if (!value.isTextual() || value.asText().isBlank())
+                    throw new IllegalArgumentException("select_columns에는 열 이름 문자열만 지정할 수 있습니다.");
+                if (selected.contains(value.asText()))
+                    throw new IllegalArgumentException("선택 열 이름이 중복되었습니다: " + value.asText());
+                selected.add(value.asText());
             }
-            ObjectNode r = JSON.createObjectNode();
-            r.put("success", true);
-            r.put("output_file", ROOT.relativize(out).toString());
-            r.put("bytes", Files.size(out));
-            r.put("output_rows", rows);
-            r.set("output_columns", JSON.valueToTree(headers));
-            return r;
+        }
+        if (a.has("drop_columns")) {
+            JsonNode values = a.path("drop_columns");
+            if (!values.isArray() || values.isEmpty())
+                throw new IllegalArgumentException("drop_columns는 비어 있지 않은 배열이어야 합니다.");
+            for (JsonNode value : values) {
+                if (!value.isTextual() || value.asText().isBlank())
+                    throw new IllegalArgumentException("drop_columns에는 열 이름 문자열만 지정할 수 있습니다.");
+                if (dropped.contains(value.asText()))
+                    throw new IllegalArgumentException("제거 열 이름이 중복되었습니다: " + value.asText());
+                dropped.add(value.asText());
+            }
+        }
+        if (!selected.isEmpty() && !dropped.isEmpty())
+            throw new IllegalArgumentException("select_columns와 drop_columns는 함께 사용할 수 없습니다.");
+        if (a.has("rename_columns")) {
+            JsonNode mappings = a.path("rename_columns");
+            if (!mappings.isObject() || mappings.isEmpty())
+                throw new IllegalArgumentException("rename_columns는 비어 있지 않은 객체여야 합니다.");
+            mappings.fields().forEachRemaining(entry -> {
+                if (!entry.getValue().isTextual() || entry.getValue().asText().isBlank())
+                    throw new IllegalArgumentException("변경할 열 이름은 비어 있지 않은 문자열이어야 합니다.");
+                renamed.put(entry.getKey(), entry.getValue().asText());
+            });
+        }
+        try (Reader reader = Files.newBufferedReader(in, StandardCharsets.UTF_8);
+             CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+            List<String> sourceHeaders = parser.getHeaderNames();
+            validateCsvHeaders(sourceHeaders);
+            for (String column : selected)
+                if (!sourceHeaders.contains(column)) throw new IllegalArgumentException("선택한 열을 찾을 수 없습니다: " + column);
+            for (String column : dropped)
+                if (!sourceHeaders.contains(column)) throw new IllegalArgumentException("제거할 열을 찾을 수 없습니다: " + column);
+            for (String column : renamed.keySet())
+                if (!sourceHeaders.contains(column)) throw new IllegalArgumentException("이름을 변경할 열을 찾을 수 없습니다: " + column);
+            List<String> outputHeaders = new ArrayList<>();
+            for (String header : sourceHeaders) {
+                if (!selected.isEmpty() && !selected.contains(header)) continue;
+                if (dropped.contains(header)) continue;
+                outputHeaders.add(renamed.getOrDefault(header, header));
+            }
+            if (outputHeaders.isEmpty()) throw new IllegalArgumentException("변환 후 열이 하나도 남지 않습니다.");
+            if (new HashSet<>(outputHeaders).size() != outputHeaders.size())
+                throw new IllegalArgumentException("변환 후 열 이름이 중복됩니다.");
+            long rows = 0;
+            try (Writer writer = Files.newBufferedWriter(out, StandardCharsets.UTF_8);
+                 CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT.builder()
+                     .setHeader(outputHeaders.toArray(String[]::new)).get())) {
+                for (CSVRecord record : parser) {
+                    checkCancellation();
+                    List<String> values = new ArrayList<>();
+                    for (String header : sourceHeaders) {
+                        if (!selected.isEmpty() && !selected.contains(header)) continue;
+                        if (dropped.contains(header)) continue;
+                        values.add(record.get(header));
+                    }
+                    printer.printRecord(values);
+                    rows++;
+                }
+            }
+            ObjectNode result = JSON.createObjectNode();
+            result.put("success", true);
+            result.put("output_file", ROOT.relativize(out).toString());
+            result.put("bytes", Files.size(out));
+            result.put("output_rows", rows);
+            result.set("output_columns", JSON.valueToTree(outputHeaders));
+            return result;
         } catch (IOException | RuntimeException e) {
             Files.deleteIfExists(out);
             throw e;
         }
+    }
+
+    private static ObjectNode transformSchema() {
+        ObjectNode schema = JSON.createObjectNode();
+        schema.put("type", "object");
+        ObjectNode properties = schema.putObject("properties");
+        properties.putObject("file").put("type", "string");
+        properties.putObject("output").put("type", "string");
+        ObjectNode select = properties.putObject("select_columns");
+        select.put("type", "array");
+        select.putObject("items").put("type", "string");
+        ObjectNode drop = properties.putObject("drop_columns");
+        drop.put("type", "array");
+        drop.putObject("items").put("type", "string");
+        ObjectNode rename = properties.putObject("rename_columns");
+        rename.put("type", "object");
+        rename.putObject("additionalProperties").put("type", "string");
+        ArrayNode required = schema.putArray("required");
+        required.add("file");
+        required.add("output");
+        schema.put("additionalProperties", false);
+        return schema;
     }
 
     private static synchronized ObjectNode submit(JsonNode a) {
