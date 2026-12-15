@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.InvocationTargetException;
@@ -20,6 +21,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TransformDatasetTest {
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    @BeforeAll
+    static void createTestDirectories() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+    }
 
     @Test
     void selectsColumnsAndRenamesThemWhilePreservingCsvValues() throws Exception {
