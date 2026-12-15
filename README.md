@@ -6,7 +6,7 @@ Java 기반 MCP 연산 서버의 초기 실행 골격입니다.
 - MCP JSON-RPC over STDIO
 - 기본 수학 연산 및 행렬 곱셈
 - RFC 4180 형식의 CSV 숫자 열 요약 통계, 페이지 단위 조회, 행 필터링, 그룹별 집계 (파일 25 MiB, 열 256개 제한, 그룹 최대 1000개)
-- 입력 파일을 출력 폴더로 복사
+- CSV 열 선택·제거·이름 변경을 지원하는 데이터 변환
 - 비동기 계산 작업 등록·조회·취소 및 결과 회수 확인 (실행 2개, 대기 32개, 작업 기록 100개 제한)
 - 결과는 회수 확인 전까지 재조회 가능하며, 미회수 완료 작업은 임시 보관 후 자동 만료
 - 임의 코드 실행은 보안 검증 전까지 비활성화
@@ -44,7 +44,7 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 - `read_dataset_chunk`: CSV를 offset/limit으로 페이지 단위 조회 (한 번에 최대 500행)
 - `sort_dataset`: 입력 CSV 또는 처리 결과 CSV를 지정한 열 기준으로 정렬 (text/numeric, asc/desc; 원본 유지). 출력 파일과 행·열 메타데이터 반환
 - `filter_dataset`: 입력 CSV 또는 처리 결과 CSV의 행 필터링. 출력 파일, 행·열 메타데이터 및 최대 20행 미리보기 반환
-- `transform_file`: 입력 CSV 또는 처리 결과 CSV를 출력 폴더로 복사하고 행·열 메타데이터 반환 (열 값 변환은 아직 미지원)
+- `transform_file`: 입력 CSV 또는 처리 결과 CSV에서 `select_columns`(열 선택), `drop_columns`(열 제거), `rename_columns`(열 이름 변경)를 조합해 새 CSV 생성. 선택/제거는 동시에 사용할 수 없으며, 원본은 보존하고 결과 행·열 메타데이터 반환
 - `add_column_dataset`: 입력 CSV 또는 처리 결과 CSV의 숫자 열에 상수를 더하기/빼기/곱하기/나누기해 새 열을 추가한 CSV 생성. 기존 열은 보존하고 숫자가 아닌 값, 중복 열 이름, 0 나누기, 비유한 결과는 오류 처리
 - `submit_batch`: 지원 도구(calculate, matrix_operation, analyze_dataset, group_dataset, read_dataset_chunk, sort_dataset, filter_dataset, transform_file, add_column_dataset)를 백그라운드에서 비동기 실행. `tool_name`과 `arguments`를 전달
 - `get_task_status`, `get_task_result`, `acknowledge_task`, `cancel_task`
@@ -52,7 +52,7 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 - `execute_code`: 별도 인증 Sandbox Worker를 통한 격리 Java 실행 (기본 비활성화)
 
 ## 현재 제한 및 보안
-이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `analyze_dataset`, `group_dataset`, `filter_dataset`, `sort_dataset`은 결과 CSV를 `data/output/`에 생성하며, `read_dataset_chunk`와 후속 `filter_dataset`, `sort_dataset`, `group_dataset`, `transform_file`에서 이 파일을 재사용할 수 있습니다. 각 결과는 JSON 미리보기/통계와 함께 `output_file`, `output_rows`, `output_columns` 메타데이터를 제공합니다. `sort_dataset`은 5,000행 단위의 외부 병합 정렬을 사용합니다. 각 청크를 임시 CSV run으로 정렬한 뒤 우선순위 큐로 병합하므로 전체 행을 메모리에 적재하지 않습니다. 임시 run 파일은 성공·실패·취소 시 정리하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다.
+이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `analyze_dataset`, `group_dataset`, `filter_dataset`, `sort_dataset`은 결과 CSV를 `data/output/`에 생성하며, `read_dataset_chunk`와 후속 `filter_dataset`, `sort_dataset`, `group_dataset`, `transform_file`에서 이 파일을 재사용할 수 있습니다. `transform_file`은 열 선택·제거·이름 변경을 지원하며 RFC 4180 CSV의 따옴표, 쉼표, 줄바꿈 값을 보존합니다. 각 결과는 JSON 미리보기/통계와 함께 `output_file`, `output_rows`, `output_columns` 메타데이터를 제공합니다. `sort_dataset`은 5,000행 단위의 외부 병합 정렬을 사용합니다. 각 청크를 임시 CSV run으로 정렬한 뒤 우선순위 큐로 병합하므로 전체 행을 메모리에 적재하지 않습니다. 임시 run 파일은 성공·실패·취소 시 정리하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다.
 
 `execute_code`는 기본적으로 비활성화되어 있습니다. 실행은 별도 Sandbox Worker 프로세스가 담당하며, Axiom MCP 본체에는 Docker daemon 접근 권한을 부여하지 않습니다. 실행 컨테이너는 네트워크 차단, 메모리 128 MiB, CPU 0.5개, PID 32개, 읽기 전용 루트 파일시스템, 비특권 UID, capability 제거, no-new-privileges, 30초 이하 시간 제한을 적용합니다. 소스 파일만 읽기 전용으로 마운트하며 컴파일 결과는 임시 tmpfs에 생성합니다. 소스 크기는 64 KiB, 출력은 stdout/stderr는 각각 최대 64 KiB만 보관하며 초과 데이터는 버리면서 스트림을 계속 비웁니다. 컨테이너 파일 크기와 열린 파일 수도 제한합니다. Axiom 서비스가 Docker daemon에 접근할 수 없는 Render 배포에서는 이 기능을 활성화하지 마세요. Docker socket을 공개 인터넷이나 신뢰할 수 없는 컨테이너에 노출하면 안 됩니다.
 
