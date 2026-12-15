@@ -94,6 +94,7 @@ class TransformDatasetTest {
             assertEquals("keep,this\\nuntouched,yes\\n", Files.readString(output, StandardCharsets.UTF_8));
 
             ObjectNode samePath = args(output, "safe-existing.csv");
+            samePath.put("file", "data/output/safe-existing.csv");
             InvocationTargetException samePathError = assertThrows(InvocationTargetException.class, () -> invokeTransform(samePath));
             assertInstanceOf(IllegalArgumentException.class, samePathError.getCause());
             assertEquals("keep,this\\nuntouched,yes\\n", Files.readString(output, StandardCharsets.UTF_8));
