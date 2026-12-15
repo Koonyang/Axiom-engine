@@ -88,7 +88,9 @@ class TransformDatasetTest {
         }
     }
 
-    private static ObjectNode args(Path input, String output) {
+    private static ObjectNode args(Path input, String output) throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
         return JSON.createObjectNode().put("file", input.getFileName().toString()).put("output", output);
     }
 
