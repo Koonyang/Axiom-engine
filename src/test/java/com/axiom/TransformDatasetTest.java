@@ -80,6 +80,30 @@ class TransformDatasetTest {
     }
 
     @Test
+    void preservesExistingOutputWhenTransformationFailsAndRejectsSamePath() throws Exception {
+        Path input = Files.createTempFile(Path.of("data/input"), "transform-safe-", ".csv");
+        Path output = Path.of("data/output/safe-existing.csv");
+        try {
+            Files.writeString(input, "id,name\\n1,Alice\\n", StandardCharsets.UTF_8);
+            Files.writeString(output, "keep,this\\nuntouched,yes\\n", StandardCharsets.UTF_8);
+
+            ObjectNode invalid = args(input, "safe-existing.csv");
+            invalid.putArray("select_columns").add("missing");
+            InvocationTargetException error = assertThrows(InvocationTargetException.class, () -> invokeTransform(invalid));
+            assertInstanceOf(IllegalArgumentException.class, error.getCause());
+            assertEquals("keep,this\\nuntouched,yes\\n", Files.readString(output, StandardCharsets.UTF_8));
+
+            ObjectNode samePath = args(output, "safe-existing.csv");
+            InvocationTargetException samePathError = assertThrows(InvocationTargetException.class, () -> invokeTransform(samePath));
+            assertInstanceOf(IllegalArgumentException.class, samePathError.getCause());
+            assertEquals("keep,this\\nuntouched,yes\\n", Files.readString(output, StandardCharsets.UTF_8));
+        } finally {
+            Files.deleteIfExists(input);
+            Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
     void rejectsSelectingAndDroppingAtTheSameTime() throws Exception {
         Path input = Files.createTempFile(Path.of("data/input"), "transform-conflict-", ".csv");
         try {
