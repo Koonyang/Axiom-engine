@@ -1397,6 +1397,11 @@ public final class Main {
         if (name.contains("/") || name.contains("\\") || name.contains(".."))
             throw new IllegalArgumentException("출력 파일명만 지정할 수 있습니다.");
         Path out = outputFile(name);
+        if (in.toAbsolutePath().normalize().equals(out.toAbsolutePath().normalize())
+                || (Files.exists(out) && Files.isSameFile(in, out))) {
+            throw new IllegalArgumentException("입력 파일과 출력 파일은 같을 수 없습니다.");
+        }
+        Path[] tempOutput = new Path[1];
         List<String> selected = new ArrayList<>();
         List<String> dropped = new ArrayList<>();
         Map<String, String> renamed = new LinkedHashMap<>();
@@ -1456,7 +1461,8 @@ public final class Main {
             if (new HashSet<>(outputHeaders).size() != outputHeaders.size())
                 throw new IllegalArgumentException("변환 후 열 이름이 중복됩니다.");
             long rows = 0;
-            try (Writer writer = Files.newBufferedWriter(out, StandardCharsets.UTF_8);
+            tempOutput[0] = Files.createTempFile(out.getParent(), ".transform-", ".tmp");
+            try (Writer writer = Files.newBufferedWriter(tempOutput[0], StandardCharsets.UTF_8);
                  CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT.builder()
                      .setHeader(outputHeaders.toArray(String[]::new)).get())) {
                 for (CSVRecord record : parser) {
@@ -1471,6 +1477,12 @@ public final class Main {
                     rows++;
                 }
             }
+            try {
+                Files.move(tempOutput[0], out, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tempOutput[0], out, StandardCopyOption.REPLACE_EXISTING);
+            }
+            tempOutput[0] = null;
             ObjectNode result = JSON.createObjectNode();
             result.put("success", true);
             result.put("output_file", ROOT.relativize(out).toString());
@@ -1479,7 +1491,7 @@ public final class Main {
             result.set("output_columns", JSON.valueToTree(outputHeaders));
             return result;
         } catch (IOException | RuntimeException e) {
-            Files.deleteIfExists(out);
+            if (tempOutput[0] != null) Files.deleteIfExists(tempOutput[0]);
             throw e;
         }
     }
