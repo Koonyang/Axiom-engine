@@ -27,3 +27,8 @@ Render Free 서비스는 유휴 시간 이후 절전될 수 있고, 다시 요�
 ## 나중에 샌드박스가 필요해지면
 
 기존 전용 Worker 배포 절차를 별도로 사용할 수 있습니다. Worker를 배포하기 전까지는 Render 서비스에 Worker URL이나 토큰을 추가하지 말고 코드 실행을 계속 비활성화합니다.
+
+
+## Optional durable CSV storage
+
+Render Free local files are ephemeral. To retain uploaded and generated CSV files across restarts and deploys, configure an S3-compatible object store such as Cloudflare R2 using `AXIOM_S3_ENDPOINT`, `AXIOM_S3_BUCKET`, `AXIOM_S3_ACCESS_KEY`, and `AXIOM_S3_SECRET_KEY`. Optional `AXIOM_S3_REGION` defaults to `auto`. When all required variables are present, startup restores objects under `input/` and `output/`; upload, delete, and CSV transformation results are synchronized. Leave all four required variables unset to keep the current ephemeral local-storage behavior. Do not commit credentials. Async task records remain in memory and are not persisted.
