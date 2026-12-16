@@ -107,7 +107,7 @@ Worker는 Docker daemon 권한을 가지므로 사실상 호스트 제어 권한
 The server also exposes an unauthenticated `GET /health` endpoint for hosting-provider health checks. It returns only `ok` and does not expose configuration or secrets.
 
 The server also supports a stateless JSON-response MCP endpoint at `POST /mcp`.
-It requires a bearer token, requires both `application/json` and `text/event-stream` in the `Accept` header, and limits request bodies to 1 MiB. Requests carrying an `Origin` header are rejected unless that exact origin is configured in `AXIOM_ALLOWED_ORIGIN` (browser-origin protection).
+It requires a bearer token, requires both `application/json` and `text/event-stream` in the `Accept` header, and limits request bodies to 27 MiB (the CSV upload limit is 25 MiB). Requests carrying an `Origin` header are rejected unless that exact origin is configured in `AXIOM_ALLOWED_ORIGIN` (browser-origin protection).
 
 Linux/macOS:
 ~~~bash
