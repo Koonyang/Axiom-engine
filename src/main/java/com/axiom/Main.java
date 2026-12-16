@@ -1566,7 +1566,10 @@ public final class Main {
             case "add_column_dataset" -> addColumnDataset(arguments);
             default -> throw new IllegalArgumentException("지원하지 않는 비동기 도구입니다: " + name);
         };
-        R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
+        if (Set.of("analyze_dataset", "group_dataset", "sort_dataset", "filter_dataset",
+                "transform_file", "add_column_dataset").contains(name)) {
+            R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
+        }
         return result;
     }
 
