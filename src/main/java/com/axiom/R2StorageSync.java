@@ -70,8 +70,10 @@ final class R2StorageSync {
         String bucket = required("AXIOM_S3_BUCKET");
         String token = null;
         do {
-            ListObjectsV2Response page = s3.listObjectsV2(ListObjectsV2Request.builder()
-                .bucket(bucket).prefix(prefix).continuationToken(token).maxKeys(1000).build());
+            ListObjectsV2Request.Builder request = ListObjectsV2Request.builder()
+                .bucket(bucket).prefix(prefix).maxKeys(1000);
+            if (token != null) request.continuationToken(token);
+            ListObjectsV2Response page = s3.listObjectsV2(request.build());
             for (S3Object object : page.contents()) {
                 String key = object.key();
                 String filename = key.substring(prefix.length());
