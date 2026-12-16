@@ -36,6 +36,20 @@ Claude Code에서 `/mcp` 명령으로 연결을 확인합니다.
 ## 데이터 파일
 분석할 CSV는 `data/input/`에 넣고 파일명만 도구에 전달합니다. 결과 파일은 `data/output/`에 생성됩니다.
 
+## 영속 CSV 저장소 (선택)
+
+Render Free의 로컬 파일은 재시작·재배포 시 사라집니다. 이를 보완하려면 Cloudflare R2 등 S3 호환 객체 저장소를 연결하세요. 저장소 설정이 없으면 기존 로컬 임시 저장 방식으로 동작합니다.
+
+다음 환경 변수를 모두 설정하면 서버 시작 시 `input/` 및 `output/` 객체를 로컬 작업 디렉터리로 복구하고, CSV 업로드·삭제 및 데이터 처리 결과를 객체 저장소에 동기화합니다.
+
+- `AXIOM_S3_ENDPOINT`: S3 호환 endpoint (Cloudflare R2 예: `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`)
+- `AXIOM_S3_BUCKET`: 버킷 이름
+- `AXIOM_S3_ACCESS_KEY`: 전용 API 토큰의 Access Key ID
+- `AXIOM_S3_SECRET_KEY`: 전용 API 토큰의 Secret Access Key
+- `AXIOM_S3_REGION`: 선택값, 기본값 `auto`
+
+네 변수 중 일부만 설정하면 서버 시작 또는 도구 실행이 오류로 중단됩니다. 키는 Git에 저장하지 말고 Render 환경 변수에만 등록하세요. R2 토큰은 해당 버킷에 대한 객체 읽기·쓰기 권한만 부여하세요. 객체는 버킷의 `input/` 및 `output/` prefix 아래에 저장되며, 서버 시작 시 해당 prefix의 객체를 복구합니다. 각 CSV 객체는 25 MiB 이하로 제한됩니다. 작업 큐와 비동기 작업 결과는 여전히 메모리 전용이며 영속화되지 않습니다.
+
 ## MCP 도구
 - `calculate`: add, subtract, multiply, divide, power, modulo
 - `matrix_operation`: 최대 128×128 행렬 곱셈
