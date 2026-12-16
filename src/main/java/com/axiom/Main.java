@@ -55,6 +55,7 @@ public final class Main {
     private static void runStdio() throws Exception {
         Files.createDirectories(INPUT);
         Files.createDirectories(OUTPUT);
+        R2StorageSync.restore(INPUT, OUTPUT);
         try (BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
              BufferedWriter out = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8))) {
             String line;
@@ -94,6 +95,7 @@ public final class Main {
         int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
         Files.createDirectories(INPUT);
         Files.createDirectories(OUTPUT);
+        R2StorageSync.restore(INPUT, OUTPUT);
         HttpServer server = createHttpServer(token, port);
         server.start();
         System.err.println("Axiom Engine MCP HTTP server listening on port " + port + " at /mcp");
@@ -361,6 +363,7 @@ public final class Main {
             case "cancel_task" -> result = cancel(a);
             default -> throw new IllegalArgumentException("Unknown tool: " + name);
         }
+        R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
         ObjectNode wrapped = JSON.createObjectNode();
         ArrayNode content = wrapped.putArray("content");
         ObjectNode item = content.addObject();
@@ -1548,7 +1551,7 @@ public final class Main {
 
 
     private static JsonNode runAsyncTool(String name, JsonNode arguments) throws Exception {
-        return switch (name) {
+        JsonNode result = switch (name) {
             case "calculate" -> calculate(arguments);
             case "matrix_operation" -> matrix(arguments);
             case "analyze_dataset" -> analyze(arguments);
@@ -1560,6 +1563,8 @@ public final class Main {
             case "add_column_dataset" -> addColumnDataset(arguments);
             default -> throw new IllegalArgumentException("지원하지 않는 비동기 도구입니다: " + name);
         };
+        R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
+        return result;
     }
 
     private static ObjectNode taskStatus(JsonNode a) {
