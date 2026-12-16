@@ -363,7 +363,10 @@ public final class Main {
             case "cancel_task" -> result = cancel(a);
             default -> throw new IllegalArgumentException("Unknown tool: " + name);
         }
-        R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
+        if (Set.of("upload_dataset", "delete_dataset", "analyze_dataset", "group_dataset",
+                "sort_dataset", "filter_dataset", "transform_file", "add_column_dataset").contains(name)) {
+            R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
+        }
         ObjectNode wrapped = JSON.createObjectNode();
         ArrayNode content = wrapped.putArray("content");
         ObjectNode item = content.addObject();
