@@ -1,0 +1,158 @@
+package com.axiom;
+
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.core.sync.ResponseTransformer;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.*;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.*;
+import java.util.List;
+
+/**
+ * Optional durable CSV storage backed by an S3-compatible object store such as Cloudflare R2.
+ * The local data/input and data/output directories remain the working cache.
+ */
+final class R2StorageSync {
+    private static final long MAX_OBJECT_BYTES = 25L * 1024 * 1024;
+    private static final List<String> REQUIRED = List.of(
+        "AXIOM_S3_ENDPOINT", "AXIOM_S3_BUCKET", "AXIOM_S3_ACCESS_KEY", "AXIOM_S3_SECRET_KEY"
+    );
+
+    private R2StorageSync() { }
+
+    static void restore(Path input, Path output) throws IOException {
+        if (!configured()) return;
+        try (S3Client s3 = client()) {
+            restorePrefix(s3, input, "input/");
+            restorePrefix(s3, output, "output/");
+        } catch (RuntimeException e) {
+            throw new IOException("외부 CSV 저장소에서 파일을 복구하지 못했습니다: " + safe(e), e);
+        }
+    }
+
+    static void persistToolResult(String toolName, JsonNodeView result, Path input, Path output) throws IOException {
+        if (!configured()) return;
+        try (S3Client s3 = client()) {
+            if ("delete_dataset".equals(toolName)) {
+                String filename = result.text("deleted");
+                if (!filename.isBlank()) {
+                    s3.deleteObject(DeleteObjectRequest.builder()
+                        .bucket(required("AXIOM_S3_BUCKET")).key("input/" + safeFilename(filename)).build());
+                }
+                return;
+            }
+            if ("upload_dataset".equals(toolName)) {
+                String filename = result.text("file");
+                if (!filename.isBlank()) upload(s3, input.resolve(safeFilename(filename)), "input/" + filename);
+                return;
+            }
+            String outputFile = result.text("output_file");
+            if (!outputFile.isBlank()) {
+                Path file = Path.of(outputFile).toAbsolutePath().normalize();
+                Path outputRoot = output.toAbsolutePath().normalize();
+                if (!file.startsWith(outputRoot) || !file.getParent().equals(outputRoot)) {
+                    throw new IOException("외부 저장소에 동기화할 출력 경로가 허용 범위를 벗어났습니다.");
+                }
+                upload(s3, file, "output/" + file.getFileName());
+            }
+        } catch (RuntimeException e) {
+            throw new IOException("외부 CSV 저장소 동기화에 실패했습니다: " + safe(e), e);
+        }
+    }
+
+    private static void restorePrefix(S3Client s3, Path root, String prefix) throws IOException {
+        String bucket = required("AXIOM_S3_BUCKET");
+        String token = null;
+        do {
+            ListObjectsV2Response page = s3.listObjectsV2(ListObjectsV2Request.builder()
+                .bucket(bucket).prefix(prefix).continuationToken(token).maxKeys(1000).build());
+            for (S3Object object : page.contents()) {
+                String key = object.key();
+                String filename = key.substring(prefix.length());
+                if (filename.isBlank() || filename.contains("/") || filename.equals(".") || filename.equals("..")) continue;
+                if (object.size() > MAX_OBJECT_BYTES) {
+                    throw new IOException("저장된 CSV가 25 MiB 제한을 초과했습니다: " + filename);
+                }
+                Path target = root.resolve(filename).normalize();
+                if (!target.getParent().equals(root.toAbsolutePath().normalize())
+                        && !target.getParent().equals(root.normalize())) {
+                    throw new IOException("잘못된 외부 저장소 객체 경로입니다: " + key);
+                }
+                Files.createDirectories(root);
+                Path temp = Files.createTempFile(root, ".r2-restore-", ".tmp");
+                try {
+                    Files.deleteIfExists(temp);
+                    s3.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build(),
+                        ResponseTransformer.toFile(temp));
+                    try {
+                        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (AtomicMoveNotSupportedException e) {
+                        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } finally {
+                    Files.deleteIfExists(temp);
+                }
+            }
+            token = page.isTruncated() ? page.nextContinuationToken() : null;
+        } while (token != null);
+    }
+
+    private static void upload(S3Client s3, Path file, String key) throws IOException {
+        if (!Files.isRegularFile(file)) throw new IOException("동기화할 CSV 파일을 찾을 수 없습니다: " + file.getFileName());
+        long size = Files.size(file);
+        if (size > MAX_OBJECT_BYTES) throw new IOException("동기화할 CSV가 25 MiB 제한을 초과했습니다.");
+        s3.putObject(PutObjectRequest.builder()
+            .bucket(required("AXIOM_S3_BUCKET"))
+            .key(key)
+            .contentType("text/csv; charset=utf-8")
+            .build(), RequestBody.fromFile(file));
+    }
+
+    private static S3Client client() {
+        return S3Client.builder()
+            .endpointOverride(URI.create(required("AXIOM_S3_ENDPOINT")))
+            .region(Region.of(System.getenv().getOrDefault("AXIOM_S3_REGION", "auto")))
+            .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(
+                required("AXIOM_S3_ACCESS_KEY"), required("AXIOM_S3_SECRET_KEY"))))
+            .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
+            .build();
+    }
+
+    private static boolean configured() {
+        long present = REQUIRED.stream().filter(k -> {
+            String value = System.getenv(k);
+            return value != null && !value.isBlank();
+        }).count();
+        if (present == 0) return false;
+        if (present != REQUIRED.size()) {
+            throw new IllegalStateException("외부 저장소 설정이 불완전합니다. AXIOM_S3_ENDPOINT, AXIOM_S3_BUCKET, AXIOM_S3_ACCESS_KEY, AXIOM_S3_SECRET_KEY를 모두 설정해야 합니다.");
+        }
+        return true;
+    }
+
+    private static String required(String key) {
+        String value = System.getenv(key);
+        if (value == null || value.isBlank()) throw new IllegalStateException("필수 환경 변수가 없습니다: " + key);
+        return value;
+    }
+
+    private static String safeFilename(String filename) {
+        if (filename.contains("/") || filename.contains("\\") || filename.equals(".") || filename.equals(".."))
+            throw new IllegalArgumentException("잘못된 CSV 파일명입니다.");
+        return filename;
+    }
+
+    private static String safe(Exception e) {
+        String message = e.getMessage();
+        return message == null ? e.getClass().getSimpleName() : message.replaceAll("[\\r\\n]+", " ");
+    }
+
+    interface JsonNodeView {
+        String text(String field);
+    }
+}
