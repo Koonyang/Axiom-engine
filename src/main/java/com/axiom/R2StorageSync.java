@@ -9,6 +9,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.*;
 
 import java.io.IOException;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.nio.file.*;
 import java.util.List;
@@ -35,11 +36,11 @@ final class R2StorageSync {
         }
     }
 
-    static void persistToolResult(String toolName, JsonNodeView result, Path input, Path output) throws IOException {
+    static void persistToolResult(String toolName, JsonNode result, Path input, Path output) throws IOException {
         if (!configured()) return;
         try (S3Client s3 = client()) {
             if ("delete_dataset".equals(toolName)) {
-                String filename = result.text("deleted");
+                String filename = result.path("deleted").asText("");
                 if (!filename.isBlank()) {
                     s3.deleteObject(DeleteObjectRequest.builder()
                         .bucket(required("AXIOM_S3_BUCKET")).key("input/" + safeFilename(filename)).build());
@@ -47,11 +48,11 @@ final class R2StorageSync {
                 return;
             }
             if ("upload_dataset".equals(toolName)) {
-                String filename = result.text("file");
+                String filename = result.path("file").asText("");
                 if (!filename.isBlank()) upload(s3, input.resolve(safeFilename(filename)), "input/" + filename);
                 return;
             }
-            String outputFile = result.text("output_file");
+            String outputFile = result.path("output_file").asText("");
             if (!outputFile.isBlank()) {
                 Path file = Path.of(outputFile).toAbsolutePath().normalize();
                 Path outputRoot = output.toAbsolutePath().normalize();
@@ -152,7 +153,4 @@ final class R2StorageSync {
         return message == null ? e.getClass().getSimpleName() : message.replaceAll("[\\r\\n]+", " ");
     }
 
-    interface JsonNodeView {
-        String text(String field);
-    }
 }
