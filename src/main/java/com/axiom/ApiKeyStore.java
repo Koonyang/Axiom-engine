@@ -130,13 +130,15 @@ final class ApiKeyStore {
     static boolean revoke(String id) throws Exception {
         requireConfigured();
         if (id == null || !id.matches("[a-f0-9]{32}")) return false;
-        try (S3Client s3 = client()) {
-            ObjectNode record = read(s3, id);
-            if (record == null) return false;
-            record.put("active", false);
-            record.put("revoked_at", Instant.now().toString());
-            write(s3, id, record);
-            return true;
+        synchronized (LOCKS.computeIfAbsent(id, ignored -> new Object())) {
+            try (S3Client s3 = client()) {
+                ObjectNode record = read(s3, id);
+                if (record == null) return false;
+                record.put("active", false);
+                record.put("revoked_at", Instant.now().toString());
+                write(s3, id, record);
+                return true;
+            }
         }
     }
 
