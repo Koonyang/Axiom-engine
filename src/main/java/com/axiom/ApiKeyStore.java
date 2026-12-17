@@ -86,18 +86,18 @@ final class ApiKeyStore {
         byte[] expected = record.path("token_hash").asText("").getBytes(StandardCharsets.US_ASCII);
         byte[] supplied = hash(token).getBytes(StandardCharsets.US_ASCII);
         if (!MessageDigest.isEqual(expected, supplied)) return false;
-        recordUsage(id);
-        return true;
+        return recordUsage(id);
     }
 
-    private static void recordUsage(String id) throws Exception {
+    private static boolean recordUsage(String id) throws Exception {
         synchronized (LOCKS.computeIfAbsent(id, ignored -> new Object())) {
             try (S3Client s3 = client()) {
                 ObjectNode record = read(s3, id);
-                if (record == null || !record.path("active").asBoolean(false)) return;
+                if (record == null || !record.path("active").asBoolean(false)) return false;
                 record.put("usage_count", record.path("usage_count").asLong(0) + 1);
                 record.put("last_used_at", Instant.now().toString());
                 write(s3, id, record);
+                return true;
             }
         }
     }
@@ -114,6 +114,7 @@ final class ApiKeyStore {
                 ListObjectsV2Response page = s3.listObjectsV2(request.build());
                 for (S3Object object : page.contents()) {
                     String objectKey = object.key();
+                    if (!objectKey.endsWith(".json")) continue;
                     String id = objectKey.substring(PREFIX.length(), objectKey.length() - ".json".length());
                     if (!id.matches("[a-f0-9]{32}")) continue;
                     ObjectNode record = read(s3, id);
@@ -152,6 +153,9 @@ final class ApiKeyStore {
             return (ObjectNode) JSON.readTree(bytes);
         } catch (NoSuchKeyException e) {
             return null;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) return null;
+            throw e;
         }
     }
 
