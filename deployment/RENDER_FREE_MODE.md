@@ -4,7 +4,8 @@ Axiom Engine 본체는 Render Free 웹 서비스로 운영할 수 있습니다. 
 
 ## 지원 기능
 
-- MCP over HTTP 및 bearer-token 인증
+- 공식 MCP Java SDK 2.2.1 기반 Streamable HTTP 및 bearer-token 인증
+- MCP protocol-version negotiation, session management, JSON/SSE response framing
 - 기본 수학 연산과 행렬 연산
 - CSV 업로드(최대 25 MiB), 요약 분석, 필터링, 그룹 집계, 정렬, 열 변환(선택·제거·이름 변경), 계산 열 추가, 페이지 단위 조회
 - 서버 내부 CSV 성능 벤치마크(5/20 MiB)
