@@ -46,10 +46,10 @@ public final class Main {
             return;
         }
         if (args.length > 0 && "--http".equals(args[0])) {
-            runHttp();
+            McpSdkRuntime.runHttp();
             return;
         }
-        runStdio();
+        McpSdkRuntime.runStdio();
     }
 
     private static void runStdio() throws Exception {
@@ -262,7 +262,7 @@ public final class Main {
         };
     }
 
-    private static ObjectNode toolsList() {
+    static ObjectNode toolsList() {
         ObjectNode root = JSON.createObjectNode();
         ArrayNode tools = root.putArray("tools");
         addTool(tools, "calculate", "기본 수학 연산", schema("operation", "string", "a", "number", "b", "number"));
@@ -377,6 +377,16 @@ public final class Main {
     }
 
 
+
+
+    static String callToolText(String name, Map<String, Object> arguments) throws Exception {
+        JsonNode wrapped = callTool(name, JSON.valueToTree(arguments));
+        JsonNode content = wrapped.path("content");
+        if (!content.isArray() || content.isEmpty()) {
+            return JSON.writeValueAsString(wrapped);
+        }
+        return content.get(0).path("text").asText(JSON.writeValueAsString(wrapped));
+    }
 
     private static ObjectNode benchmarkDataset(JsonNode a) throws IOException {
         int sizeMiB = a.path("size_mib").asInt(0);
