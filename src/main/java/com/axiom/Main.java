@@ -1491,7 +1491,7 @@ public final class Main {
         return d;
     }
 
-    private static String safeMessage(Exception e) {
+    static String safeMessage(Exception e) {
         String m = e.getMessage();
         return m == null ? e.getClass().getSimpleName() : m.replaceAll("[\\r\\n]+", " ");
     }
