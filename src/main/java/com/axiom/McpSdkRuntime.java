@@ -95,6 +95,12 @@ final class McpSdkRuntime {
         return builder.build();
     }
 
+    static McpSyncServer createStdioServer(InputStream input, java.io.OutputStream output) {
+        McpJsonMapper mapper = jsonMapper();
+        StdioServerTransportProvider transport = new StdioServerTransportProvider(mapper, input, output);
+        return createServer(transport, mapper);
+    }
+
     static void runStdio() throws Exception {
         McpJsonMapper mapper = jsonMapper();
         CountDownLatch inputClosed = new CountDownLatch(1);
@@ -113,9 +119,7 @@ final class McpSdkRuntime {
                 return count;
             }
         };
-        StdioServerTransportProvider transport =
-            new StdioServerTransportProvider(mapper, input, System.out);
-        McpSyncServer server = createServer(transport, mapper);
+        McpSyncServer server = createStdioServer(input, System.out);
         try {
             inputClosed.await();
         } finally {
