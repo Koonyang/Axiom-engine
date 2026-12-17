@@ -133,21 +133,31 @@ final class McpSdkRuntime {
             throw new IllegalStateException("AXIOM_API_TOKEN 환경 변수를 설정해야 HTTP 서버를 시작할 수 있습니다.");
         }
         int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
-        McpJsonMapper mapper = jsonMapper();
-
         java.nio.file.Files.createDirectories(java.nio.file.Paths.get("data/input"));
         java.nio.file.Files.createDirectories(java.nio.file.Paths.get("data/output"));
         R2StorageSync.restore(
             java.nio.file.Paths.get("data/input").toAbsolutePath().normalize(),
             java.nio.file.Paths.get("data/output").toAbsolutePath().normalize());
 
+        Server server = createHttpServer(token, port);
+        server.setStopAtShutdown(true);
+        server.start();
+        System.err.println("Axiom Engine MCP SDK HTTP server listening on port " + port + " at /mcp");
+        server.join();
+    }
+
+    static Server createHttpServer(String token, int port) throws Exception {
+        if (token == null || token.isBlank()) {
+            throw new IllegalArgumentException("HTTP bearer token is required.");
+        }
+        McpJsonMapper mapper = jsonMapper();
         HttpServletStreamableServerTransportProvider transport =
             HttpServletStreamableServerTransportProvider.builder()
                 .jsonMapper(mapper)
                 .mcpEndpoint("/mcp")
                 .maxRequestSize(27 * 1024 * 1024)
                 .build();
-        McpSyncServer mcpServer = createServer(transport, mapper);
+        createServer(transport, mapper);
 
         QueuedThreadPool threadPool = new QueuedThreadPool(32, 4);
         Server server = new Server(threadPool);
@@ -162,10 +172,7 @@ final class McpSdkRuntime {
         context.addFilter(new FilterHolder(new BearerAuthFilter(token)), "/mcp",
             EnumSet.of(DispatcherType.REQUEST));
         server.setHandler(context);
-        server.setStopAtShutdown(true);
-        server.start();
-        System.err.println("Axiom Engine MCP SDK HTTP server listening on port " + port + " at /mcp");
-        server.join();
+        return server;
     }
 
     private static final class HealthServlet extends HttpServlet {
