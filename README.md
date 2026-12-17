@@ -146,6 +146,32 @@ Connect with an MCP client using the Streamable HTTP transport URL `https://HOST
 Do not expose the plain-HTTP listener directly to the public internet. Put it behind a TLS reverse proxy or use the hosting provider's TLS endpoint. Store the token in the hosting provider's secret manager, never in Git.
 
 
+## Multi-AI API keys (HTTP deployment)
+
+HTTP 배포에서는 기존 `AXIOM_API_TOKEN`을 소유자/관리자 키로 유지하면서 별도 클라이언트용 키를 발급할 수 있습니다. API 키 레지스트리는 CSV와 같은 S3 호환 버킷의 `control/api-keys/` prefix에 저장됩니다. 따라서 위의 Tigris/S3 환경 변수 네 가지가 모두 설정되어 있어야 합니다.
+
+관리 API는 기존 소유자 토큰만 사용할 수 있습니다. 아래 예시의 `$AXIOM_API_TOKEN`은 서버의 기존 관리자 토큰입니다.
+
+```bash
+# 키 목록 (토큰 원문은 반환하지 않음)
+curl -H "Authorization: Bearer $AXIOM_API_TOKEN" \
+  https://HOST/admin/api-keys
+
+# 새 클라이언트 키 발급 (token은 생성 응답에서 한 번만 반환)
+curl -X POST https://HOST/admin/api-keys \
+  -H "Authorization: Bearer $AXIOM_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"my-ai-client"}'
+
+# 키 폐기 (발급 응답의 id 사용)
+curl -X DELETE https://HOST/admin/api-keys/KEY_ID \
+  -H "Authorization: Bearer $AXIOM_API_TOKEN"
+```
+
+발급된 `axm_live_...` 토큰은 MCP 클라이언트의 `/mcp` Bearer 토큰으로 사용합니다. 기존 `AXIOM_API_TOKEN` 인증도 그대로 유효하므로 기존 Claude 연결을 교체할 필요가 없습니다. 키 레코드에는 토큰 원문 대신 SHA-256 해시만 저장합니다. 발급 직후 토큰을 안전한 비밀 저장소에 보관하세요. 분실하면 다시 조회할 수 없고 새 키를 발급해야 합니다.
+
+현재 버전의 사용량은 MCP HTTP 요청 횟수 기준이며 도구 호출 횟수와 같지 않을 수 있습니다. 키별 권한 범위(scope), 호출량 제한, 분산 환경에서의 정확한 사용량 원자성은 아직 제공하지 않습니다. 이 기능은 HTTP 배포 전용이며 STDIO 인증 동작은 변경하지 않습니다.
+
 ## Docker deployment image
 
 Build the image:
