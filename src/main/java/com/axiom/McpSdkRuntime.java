@@ -102,7 +102,11 @@ final class McpSdkRuntime {
     }
 
     static void runStdio() throws Exception {
-        McpJsonMapper mapper = jsonMapper();
+        java.nio.file.Files.createDirectories(java.nio.file.Paths.get("data/input"));
+        java.nio.file.Files.createDirectories(java.nio.file.Paths.get("data/output"));
+        R2StorageSync.restore(
+            java.nio.file.Paths.get("data/input").toAbsolutePath().normalize(),
+            java.nio.file.Paths.get("data/output").toAbsolutePath().normalize());
         CountDownLatch inputClosed = new CountDownLatch(1);
         InputStream input = new FilterInputStream(System.in) {
             @Override
