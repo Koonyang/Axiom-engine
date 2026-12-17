@@ -112,7 +112,8 @@ final class ApiKeyStore {
                 if (continuation != null) request.continuationToken(continuation);
                 ListObjectsV2Response page = s3.listObjectsV2(request.build());
                 for (S3Object object : page.contents()) {
-                    String id = object.key().substring(PREFIX.length());
+                    String objectKey = object.key();
+                    String id = objectKey.substring(PREFIX.length(), objectKey.length() - ".json".length());
                     if (!id.matches("[a-f0-9]{32}")) continue;
                     ObjectNode record = read(s3, id);
                     if (record != null) result.add(info(record));
