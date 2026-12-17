@@ -174,6 +174,7 @@ final class McpSdkRuntime {
         context.addServlet(new ServletHolder(transport), "/mcp");
         context.addFilter(new FilterHolder(new BearerAuthFilter(token)), "/mcp",
             EnumSet.of(DispatcherType.REQUEST));
+        context.addServlet(new ServletHolder(new AdminConsoleServlet()), "/admin/console");
         context.addServlet(new ServletHolder(new ApiKeyAdminServlet()), "/admin/api-keys/*");
         context.addFilter(new FilterHolder(new AdminAuthFilter(token)), "/admin/api-keys/*",
             EnumSet.of(DispatcherType.REQUEST));
@@ -255,7 +256,7 @@ final class McpSdkRuntime {
             HttpServletRequest req = (HttpServletRequest) request;
             HttpServletResponse res = (HttpServletResponse) response;
             String origin = req.getHeader("Origin");
-            if (origin != null && (allowedOrigin == null || !allowedOrigin.equals(origin))) {
+            if (origin != null && !isAllowedAdminOrigin(req, origin, allowedOrigin)) {
                 res.sendError(HttpServletResponse.SC_FORBIDDEN);
                 return;
             }
@@ -270,6 +271,81 @@ final class McpSdkRuntime {
         }
 
         @Override public void destroy() {}
+    }
+
+    private static boolean isAllowedAdminOrigin(HttpServletRequest request, String origin, String configuredOrigin) {
+        if (configuredOrigin != null && !configuredOrigin.isBlank() && configuredOrigin.equals(origin)) {
+            return true;
+        }
+        String host = request.getHeader("Host");
+        String forwardedProto = request.getHeader("X-Forwarded-Proto");
+        String scheme = forwardedProto == null || forwardedProto.isBlank()
+            ? request.getScheme() : forwardedProto.split(",")[0].trim();
+        return host != null && origin.equals(scheme + "://" + host);
+    }
+
+    /** Same-origin browser console; the master token is held only in page memory. */
+    private static final class AdminConsoleServlet extends HttpServlet {
+        private static final String PAGE = """
+            <!doctype html>
+            <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Axiom Engine API 키 관리</title>
+            <style>
+            body{font:16px system-ui,sans-serif;max-width:760px;margin:32px auto;padding:0 16px;color:#222}
+            input,button{font:inherit;padding:10px;margin:4px 0;max-width:100%}
+            input{box-sizing:border-box;width:100%}button{cursor:pointer}
+            .row{border:1px solid #ccc;border-radius:8px;padding:12px;margin:10px 0;overflow-wrap:anywhere}
+            .muted{color:#666;font-size:14px}#status{white-space:pre-wrap;margin:12px 0}
+            </style></head><body>
+            <h1>Axiom Engine API 키 관리</h1>
+            <p class="muted">관리자 토큰은 이 페이지가 열려 있는 동안에만 메모리에 보관돼. 페이지를 닫으면 사라져.</p>
+            <label for="master">관리자 토큰 (AXIOM_API_TOKEN)</label>
+            <input id="master" type="password" autocomplete="off" placeholder="관리자 토큰 입력">
+            <button id="load">키 목록 불러오기</button>
+            <hr><h2>새 키 발급</h2>
+            <input id="name" maxlength="100" placeholder="클라이언트 이름 (예: gemini-agent)">
+            <button id="create">API 키 발급</button>
+            <div id="status" role="status"></div><section id="keys"></section>
+            <script>
+            (()=>{const $=id=>document.getElementById(id);let token="";
+            const status=m=>$("status").textContent=m;
+            async function api(path,options={}){token=$("master").value.trim();if(!token)throw Error("관리자 토큰을 입력해.");
+              const r=await fetch(path,{...options,headers:{Authorization:"Bearer "+token,...(options.headers||{})}});
+              if(!r.ok)throw Error("요청 실패: HTTP "+r.status+" "+r.statusText);
+              return r.status===204?null:r.json();}
+            function render(items){const root=$("keys");root.replaceChildren();
+              for(const k of items){const d=document.createElement("div");d.className="row";
+                const info=document.createElement("div");info.textContent=k.name+" · "+(k.active?"활성":"폐기됨")+" · 사용 "+k.usage_count+"회";
+                const meta=document.createElement("div");meta.className="muted";meta.textContent="ID: "+k.id+" · 생성: "+k.created_at;
+                d.append(info,meta);if(k.active){const b=document.createElement("button");b.textContent="이 키 폐기";
+                  b.onclick=async()=>{if(!confirm(k.name+" 키를 폐기할까?"))return;try{await api("/admin/api-keys/"+encodeURIComponent(k.id),{method:"DELETE"});await load();}
+                  catch(e){status(e.message);}};d.append(b);}root.append(d);}}
+            async function load(){try{const data=await api("/admin/api-keys");render(data);status("키 목록을 불러왔어.");}
+              catch(e){status(e.message);}}
+            $("load").onclick=load;
+            $("create").onclick=async()=>{try{const data=await api("/admin/api-keys",{method:"POST",headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({name:$("name").value.trim()})});
+                status("키 발급 완료. 토큰은 이번에만 표시돼. 안전한 곳에 복사해 보관해.");
+                const box=document.createElement("div");box.className="row";const label=document.createElement("p");label.textContent="새 API 키 (다시 조회할 수 없음)";
+                const value=document.createElement("textarea");value.readOnly=true;value.value=data.token;value.rows=3;value.style.width="100%";
+                const copy=document.createElement("button");copy.textContent="토큰 복사";copy.onclick=()=>navigator.clipboard.writeText(data.token).then(()=>status("복사했어.")).catch(()=>status("자동 복사 실패. 토큰을 직접 복사해."));
+                box.append(label,value,copy);$("keys").prepend(box);$("name").value="";await load();
+                $("keys").prepend(box);
+              }catch(e){status(e.message);}};
+            })();
+            </script></body></html>
+            """;
+
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            response.setStatus(HttpServletResponse.SC_OK);
+            response.setContentType("text/html; charset=utf-8");
+            response.setHeader("Cache-Control", "no-store");
+            response.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setHeader("Referrer-Policy", "no-referrer");
+            response.getWriter().write(PAGE);
+        }
     }
 
     private static final class ApiKeyAdminServlet extends HttpServlet {
