@@ -11,7 +11,13 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.fasterxml.jackson.core:jackson-databind:2.20.1'
+    implementation platform('io.modelcontextprotocol.sdk:mcp-bom:2.2.1')
+    implementation 'io.modelcontextprotocol.sdk:mcp-core'
+    implementation 'io.modelcontextprotocol.sdk:mcp-json-jackson2'
+    implementation platform('org.eclipse.jetty:jetty-bom:12.1.16')
+    implementation 'org.eclipse.jetty:jetty-server'
+    implementation 'org.eclipse.jetty.ee10:jetty-ee10-servlet:12.1.16'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.21.9'
     implementation 'org.apache.commons:commons-csv:1.14.1'
     implementation 'software.amazon.awssdk:s3:2.31.54'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'

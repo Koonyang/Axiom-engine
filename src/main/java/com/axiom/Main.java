@@ -8,19 +8,12 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import java.io.*;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/**
- * Minimal MCP-over-stdio server.
- * Protocol messages are newline-delimited JSON-RPC. Never write logs to stdout.
- */
+/** Axiom Engine tool implementations exposed through the official MCP Java SDK. */
 public final class Main {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_TRACKED_TASKS = 100;
@@ -46,223 +39,13 @@ public final class Main {
             return;
         }
         if (args.length > 0 && "--http".equals(args[0])) {
-            runHttp();
+            McpSdkRuntime.runHttp();
             return;
         }
-        runStdio();
+        McpSdkRuntime.runStdio();
     }
 
-    private static void runStdio() throws Exception {
-        Files.createDirectories(INPUT);
-        Files.createDirectories(OUTPUT);
-        R2StorageSync.restore(INPUT, OUTPUT);
-        try (BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-             BufferedWriter out = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = in.readLine()) != null) {
-                if (line.isBlank()) continue;
-                JsonNode request;
-                try { request = JSON.readTree(line); }
-                catch (Exception e) { continue; }
-                JsonNode id = request.get("id");
-                String method = request.path("method").asText("");
-                JsonNode params = request.path("params");
-                if (id == null) continue;
-                ObjectNode response = JSON.createObjectNode();
-                response.put("jsonrpc", "2.0");
-                response.set("id", id);
-                try {
-                    JsonNode result = handle(method, params);
-                    response.set("result", result == null ? JSON.createObjectNode() : result);
-                } catch (Exception e) {
-                    ObjectNode error = JSON.createObjectNode();
-                    error.put("code", -32602);
-                    error.put("message", safeMessage(e));
-                    response.set("error", error);
-                }
-                out.write(JSON.writeValueAsString(response));
-                out.newLine();
-                out.flush();
-            }
-        }
-    }
-
-    private static void runHttp() throws IOException {
-        String token = System.getenv("AXIOM_API_TOKEN");
-        if (token == null || token.isBlank()) {
-            throw new IllegalStateException("AXIOM_API_TOKEN 환경 변수를 설정해야 HTTP 서버를 시작할 수 있습니다.");
-        }
-        int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "8080"));
-        Files.createDirectories(INPUT);
-        Files.createDirectories(OUTPUT);
-        R2StorageSync.restore(INPUT, OUTPUT);
-        HttpServer server = createHttpServer(token, port);
-        server.start();
-        System.err.println("Axiom Engine MCP HTTP server listening on port " + port + " at /mcp");
-    }
-
-    static HttpServer createHttpServer(String token, int port) throws IOException {
-        if (token == null || token.isBlank()) throw new IllegalArgumentException("HTTP bearer token is required.");
-        HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
-        server.createContext("/health", exchange -> {
-            try {
-                if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-                    exchange.getResponseHeaders().set("Allow", "GET");
-                    exchange.sendResponseHeaders(405, -1);
-                    return;
-                }
-                byte[] body = "ok".getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
-                exchange.getResponseHeaders().set("Cache-Control", "no-store");
-                exchange.sendResponseHeaders(200, body.length);
-                try (OutputStream output = exchange.getResponseBody()) { output.write(body); }
-            } finally {
-                exchange.close();
-            }
-        });
-        server.createContext("/mcp", exchange -> handleHttp(exchange, token));
-        server.setExecutor(Executors.newCachedThreadPool(task -> {
-            Thread thread = new Thread(task, "axiom-http");
-            thread.setDaemon(true);
-            return thread;
-        }));
-        return server;
-    }
-
-    private static void handleHttp(HttpExchange exchange, String token) throws IOException {
-        try {
-            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-                exchange.getResponseHeaders().set("Allow", "POST");
-                exchange.sendResponseHeaders(405, -1);
-                return;
-            }
-
-            // Streamable HTTP security: reject browser origins unless explicitly allowlisted.
-            String origin = exchange.getRequestHeaders().getFirst("Origin");
-            if (origin != null) {
-                String allowedOrigin = System.getenv("AXIOM_ALLOWED_ORIGIN");
-                if (allowedOrigin == null || !allowedOrigin.equals(origin)) {
-                    exchange.sendResponseHeaders(403, -1);
-                    return;
-                }
-            }
-
-            String accept = exchange.getRequestHeaders().getFirst("Accept");
-            if (accept == null
-                    || !accept.toLowerCase(Locale.ROOT).contains("application/json")
-                    || !accept.toLowerCase(Locale.ROOT).contains("text/event-stream")) {
-                exchange.sendResponseHeaders(406, -1);
-                return;
-            }
-
-            String authorization = exchange.getRequestHeaders().getFirst("Authorization");
-            String expected = "Bearer " + token;
-            if (authorization == null || !MessageDigest.isEqual(
-                    expected.getBytes(StandardCharsets.UTF_8),
-                    authorization.getBytes(StandardCharsets.UTF_8))) {
-                exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-                exchange.sendResponseHeaders(401, -1);
-                return;
-            }
-
-            String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
-            if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("application/json")) {
-                exchange.sendResponseHeaders(415, -1);
-                return;
-            }
-
-            byte[] body;
-            try (InputStream input = exchange.getRequestBody()) {
-                body = input.readNBytes(27 * 1024 * 1024 + 1);
-            }
-            if (body.length > 27 * 1024 * 1024) {
-                exchange.sendResponseHeaders(413, -1);
-                return;
-            }
-
-            JsonNode request;
-            try {
-                request = JSON.readTree(body);
-            } catch (Exception e) {
-                sendHttpJson(exchange, errorResponse(NullNode.getInstance(), -32700, "Parse error"));
-                return;
-            }
-            if (request == null || !request.isObject()
-                    || !"2.0".equals(request.path("jsonrpc").asText())
-                    || !request.path("method").isTextual()) {
-                sendHttpJson(exchange, errorResponse(
-                    request != null && request.isObject() ? request.path("id") : NullNode.getInstance(),
-                    -32600, "Invalid Request"));
-                return;
-            }
-
-            JsonNode id = request.get("id");
-            if (id == null || id.isNull()) {
-                try {
-                    handle(request.path("method").asText(), request.path("params"));
-                    exchange.sendResponseHeaders(202, -1);
-                } catch (Exception e) {
-                    exchange.sendResponseHeaders(202, -1);
-                }
-                return;
-            }
-
-            ObjectNode response;
-            try {
-                JsonNode result = handle(request.path("method").asText(), request.path("params"));
-                response = JSON.createObjectNode();
-                response.put("jsonrpc", "2.0");
-                response.set("id", id);
-                response.set("result", result == null ? JSON.createObjectNode() : result);
-            } catch (Exception e) {
-                response = errorResponse(id, -32602, safeMessage(e));
-            }
-            sendHttpJson(exchange, response);
-        } finally {
-            exchange.close();
-        }
-    }
-
-    private static ObjectNode errorResponse(JsonNode id, int code, String message) {
-        ObjectNode response = JSON.createObjectNode();
-        response.put("jsonrpc", "2.0");
-        response.set("id", id == null ? NullNode.getInstance() : id);
-        ObjectNode error = response.putObject("error");
-        error.put("code", code);
-        error.put("message", message);
-        return response;
-    }
-
-    private static void sendHttpJson(HttpExchange exchange, JsonNode response) throws IOException {
-        byte[] bytes = JSON.writeValueAsBytes(response);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        exchange.getResponseHeaders().set("Cache-Control", "no-store");
-        exchange.sendResponseHeaders(200, bytes.length);
-        try (OutputStream output = exchange.getResponseBody()) {
-            output.write(bytes);
-        }
-    }
-
-    private static JsonNode handle(String method, JsonNode p) throws Exception {
-        return switch (method) {
-            case "initialize" -> {
-                ObjectNode r = JSON.createObjectNode();
-                r.put("protocolVersion", "2025-03-26");
-                ObjectNode caps = r.putObject("capabilities");
-                caps.putObject("tools");
-                ObjectNode server = r.putObject("serverInfo");
-                server.put("name", "axiom-engine");
-                server.put("version", "0.1.0");
-                yield r;
-            }
-            case "ping" -> JSON.createObjectNode();
-            case "tools/list" -> toolsList();
-            case "tools/call" -> callTool(p.path("name").asText(), p.path("arguments"));
-            default -> throw new IllegalArgumentException("Unsupported MCP method: " + method);
-        };
-    }
-
-    private static ObjectNode toolsList() {
+    static ObjectNode toolsList() {
         ObjectNode root = JSON.createObjectNode();
         ArrayNode tools = root.putArray("tools");
         addTool(tools, "calculate", "기본 수학 연산", schema("operation", "string", "a", "number", "b", "number"));
@@ -377,6 +160,16 @@ public final class Main {
     }
 
 
+
+
+    static String callToolText(String name, Map<String, Object> arguments) throws Exception {
+        JsonNode wrapped = callTool(name, JSON.valueToTree(arguments));
+        JsonNode content = wrapped.path("content");
+        if (!content.isArray() || content.isEmpty()) {
+            return JSON.writeValueAsString(wrapped);
+        }
+        return content.get(0).path("text").asText(JSON.writeValueAsString(wrapped));
+    }
 
     private static ObjectNode benchmarkDataset(JsonNode a) throws IOException {
         int sizeMiB = a.path("size_mib").asInt(0);
@@ -1698,7 +1491,7 @@ public final class Main {
         return d;
     }
 
-    private static String safeMessage(Exception e) {
+    static String safeMessage(Exception e) {
         String m = e.getMessage();
         return m == null ? e.getClass().getSimpleName() : m.replaceAll("[\\r\\n]+", " ");
     }

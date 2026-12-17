@@ -1,9 +1,10 @@
 # Axiom Engine (starter)
 
-Java 기반 MCP 연산 서버의 초기 실행 골격입니다.
+공식 MCP Java SDK 기반의 Java 연산 서버입니다.
 
 ## 포함 기능
-- MCP JSON-RPC over STDIO
+- 공식 MCP Java SDK 2.2.1: STDIO 및 Streamable HTTP 전송
+- Streamable HTTP 세션·프로토콜 협상·JSON-RPC 디스패치·입력 스키마 검증은 SDK가 처리
 - 기본 수학 연산 및 행렬 곱셈
 - RFC 4180 형식의 CSV 숫자 열 요약 통계, 페이지 단위 조회, 행 필터링, 그룹별 집계 (파일 25 MiB, 열 256개 제한, 그룹 최대 1000개)
 - CSV 열 선택·제거·이름 변경을 지원하는 데이터 변환
@@ -72,7 +73,7 @@ Render Free의 로컬 파일은 재시작·재배포 시 사라집니다. 이를
 
 비동기 작업은 `submit_batch`에 `tool_name`과 `arguments`를 전달해 지원 도구를 백그라운드에서 실행할 수 있습니다. `cancel_task`는 실행 스레드에 인터럽트를 전달하며, 행렬 연산과 CSV 순회·정렬은 취소 신호를 주기적으로 확인해 작업을 중단합니다. 최대 2개 동시 실행, 32개 대기, 100개 작업 기록으로 제한됩니다. 작업 결과는 메모리에만 임시 저장됩니다. `get_task_result`는 회수 확인 전까지 반복 조회할 수 있고, AI가 `acknowledge_task`를 호출하면 즉시 삭제됩니다. 미회수 결과도 자동 만료되며, 서버 재시작 시 모든 작업 기록과 결과는 사라집니다. 따라서 장기 보관이나 재시작 이후 복구는 보장하지 않습니다. 행렬 연산은 입력 행렬당 최대 128×128로 제한됩니다.
 
-현재 MCP 프로토콜 메시지는 직접 JSON-RPC로 처리하는 최소 구현이며 공식 MCP SDK를 사용하지 않습니다. 실제 배포 전 SDK 기반 구현 및 프로토콜 적합성 테스트가 필요합니다. STDIO와 stateless HTTP POST 전송을 지원합니다. HTTP는 JSON 응답만 지원하며 SSE 스트리밍, 서버 푸시 및 세션 기능은 아직 구현되지 않았습니다.
+MCP 프로토콜 처리는 공식 MCP Java SDK 2.2.1에 위임합니다. STDIO와 Streamable HTTP를 지원하며, HTTP 세션·프로토콜 버전 협상·JSON-RPC 메시지 처리·JSON/SSE 응답 프레이밍은 SDK가 담당합니다. 도구 입력은 등록된 JSON Schema로 검증합니다. Streamable HTTP 세션은 메모리에 보관되므로 서버 재시작 시 기존 세션은 만료됩니다.
 
 
 
@@ -116,12 +117,11 @@ MCP 도구 `execute_code` 인자:
 
 Worker는 Docker daemon 권한을 가지므로 사실상 호스트 제어 권한을 가진 신뢰 경계입니다. 인터넷에 직접 공개하지 말고 전용 VM/호스트, 방화벽, HTTPS, 강한 토큰을 사용하세요. Render의 기존 Axiom 본체에서는 Worker URL과 토큰을 설정하지 말고 비활성화 상태를 유지하세요. 추가 보안 검토 전까지 공개 멀티테넌트 서비스에 적합하지 않습니다.
 
-## Remote MCP over HTTP (stateless)
+## Remote MCP over Streamable HTTP
 
 The server also exposes an unauthenticated `GET /health` endpoint for hosting-provider health checks. It returns only `ok` and does not expose configuration or secrets.
 
-The server also supports a stateless JSON-response MCP endpoint at `POST /mcp`.
-It requires a bearer token, requires both `application/json` and `text/event-stream` in the `Accept` header, and limits request bodies to 27 MiB (the CSV upload limit is 25 MiB). Requests carrying an `Origin` header are rejected unless that exact origin is configured in `AXIOM_ALLOWED_ORIGIN` (browser-origin protection).
+The server exposes the official MCP SDK Streamable HTTP transport at `/mcp`. It performs protocol-version negotiation and session management; depending on the request, responses may use JSON or an SSE stream. MCP clients should manage initialization and session headers automatically. Requests require a bearer token and both `application/json` and `text/event-stream` in `Accept`. Request bodies are limited to 27 MiB (CSV uploads are limited to 25 MiB). Requests carrying an `Origin` header are rejected unless that exact origin is configured in `AXIOM_ALLOWED_ORIGIN`.
 
 Linux/macOS:
 ~~~bash
@@ -141,12 +141,9 @@ $env:PORT = "8080"
 java -jar .\build\libs\axiom-engine-0.1.0.jar --http
 ~~~
 
-Send JSON-RPC POST requests to `http://HOST:8080/mcp` with:
-- `Authorization: Bearer YOUR_TOKEN`
-- `Content-Type: application/json`
-- `Accept: application/json, text/event-stream`
+Connect with an MCP client using the Streamable HTTP transport URL `https://HOST/mcp` and the bearer token. The SDK handles `initialize`, `notifications/initialized`, session IDs, protocol-version headers, and JSON/SSE negotiation. The `/health` endpoint remains unauthenticated for Render health checks.
 
-Do not expose this plain-HTTP listener directly to the public internet. Put it behind a TLS reverse proxy or a trusted private network. Store the token in the hosting provider's secret manager, never in Git. This first HTTP transport is stateless and returns JSON responses; server-initiated notifications and SSE streaming are not implemented yet. It is suitable for initial private integration testing, not a hardened public multi-tenant service.
+Do not expose the plain-HTTP listener directly to the public internet. Put it behind a TLS reverse proxy or use the hosting provider's TLS endpoint. Store the token in the hosting provider's secret manager, never in Git.
 
 
 ## Docker deployment image
