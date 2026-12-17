@@ -28,6 +28,20 @@ import static org.junit.jupiter.api.Assertions.*;
 class PlaceholderTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
+
+    private static JsonNode readMcpResponse(HttpResponse<String> response) throws Exception {
+        String contentType = response.headers().firstValue("Content-Type").orElse("");
+        if (contentType.toLowerCase(java.util.Locale.ROOT).startsWith("text/event-stream")) {
+            String data = response.body().lines()
+                .filter(line -> line.startsWith("data:"))
+                .map(line -> line.substring("data:".length()).trim())
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("SSE response did not contain a data event: " + response.body()));
+            return JSON.readTree(data);
+        }
+        return JSON.readTree(response.body());
+    }
+
     @Test
     void parsesQuotedCsvFieldsAndMultilineRecords() throws Exception {
         Path inputDir = Path.of("data/input");
@@ -406,7 +420,7 @@ class PlaceholderTest {
                 .POST(HttpRequest.BodyPublishers.ofString(initializePayload)).build();
             HttpResponse<String> initialized = client.send(initialize, HttpResponse.BodyHandlers.ofString());
             assertEquals(200, initialized.statusCode());
-            assertEquals("axiom-engine", JSON.readTree(initialized.body())
+            assertEquals("axiom-engine", readMcpResponse(initialized)
                 .path("result").path("serverInfo").path("name").asText());
             String sessionId = initialized.headers().firstValue("Mcp-Session-Id").orElseThrow();
 
@@ -432,7 +446,7 @@ class PlaceholderTest {
                 .build();
             HttpResponse<String> tools = client.send(listTools, HttpResponse.BodyHandlers.ofString());
             assertEquals(200, tools.statusCode());
-            assertTrue(JSON.readTree(tools.body()).path("result").path("tools").size() >= 17);
+            assertTrue(readMcpResponse(tools).path("result").path("tools").size() >= 17);
 
             HttpRequest calculate = HttpRequest.newBuilder(endpoint)
                 .header("Authorization", "Bearer test-secret")
@@ -446,7 +460,7 @@ class PlaceholderTest {
                 .build();
             HttpResponse<String> calculated = client.send(calculate, HttpResponse.BodyHandlers.ofString());
             assertEquals(200, calculated.statusCode());
-            String resultText = JSON.readTree(calculated.body())
+            String resultText = readMcpResponse(calculated)
                 .path("result").path("content").get(0).path("text").asText();
             assertEquals(42.0, JSON.readTree(resultText).path("result").asDouble());
         } finally {
