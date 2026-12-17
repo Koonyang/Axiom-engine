@@ -84,9 +84,8 @@ final class McpSdkRuntime {
                         .isError(false)
                         .build();
                 } catch (Exception e) {
-                    String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                     return McpSchema.CallToolResult.builder()
-                        .addTextContent(message.replaceAll("[\\r\\n]+", " "))
+                        .addTextContent(Main.safeMessage(e))
                         .isError(true)
                         .build();
                 }
