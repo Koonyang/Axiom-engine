@@ -10,6 +10,8 @@ import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.HttpServletStreamableServerTransportProvider;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.spec.McpServerTransportProvider;
+import io.modelcontextprotocol.spec.McpStreamableServerTransportProvider;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
@@ -51,11 +53,16 @@ final class McpSdkRuntime {
         return new JacksonMcpJsonMapper(JSON);
     }
 
-    private static McpSyncServer createServer(
-            io.modelcontextprotocol.spec.McpServerTransportProvider transport,
-            McpJsonMapper mapper) {
-        var builder = McpServer.sync(transport)
-            .serverInfo("axiom-engine", "0.1.0")
+    private static McpSyncServer createServer(McpServerTransportProvider transport, McpJsonMapper mapper) {
+        return configureServer(McpServer.sync(transport), mapper);
+    }
+
+    private static McpSyncServer createServer(McpStreamableServerTransportProvider transport, McpJsonMapper mapper) {
+        return configureServer(McpServer.sync(transport), mapper);
+    }
+
+    private static McpSyncServer configureServer(McpServer.SyncSpecification<?> builder, McpJsonMapper mapper) {
+        builder.serverInfo("axiom-engine", "0.1.0")
             .jsonMapper(mapper)
             .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build());
 
