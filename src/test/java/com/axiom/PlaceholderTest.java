@@ -29,43 +29,6 @@ class PlaceholderTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
-    void handlesInitializeListAndCalculateRequests() throws Exception {
-        String requests = """
-            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
-            {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
-            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"calculate","arguments":{"operation":"multiply","a":6,"b":7}}}
-            """;
-
-        var originalIn = System.in;
-        var originalOut = System.out;
-        var output = new ByteArrayOutputStream();
-        try {
-            System.setIn(new java.io.ByteArrayInputStream(requests.getBytes(StandardCharsets.UTF_8)));
-            System.setOut(new PrintStream(output, true, StandardCharsets.UTF_8));
-            Main.main(new String[0]);
-        } finally {
-            System.setIn(originalIn);
-            System.setOut(originalOut);
-        }
-
-        String[] lines = output.toString(StandardCharsets.UTF_8).strip().split("\\R");
-        assertEquals(3, lines.length);
-
-        JsonNode initialize = JSON.readTree(lines[0]);
-        assertEquals("2.0", initialize.path("jsonrpc").asText());
-        assertEquals("axiom-engine", initialize.path("result").path("serverInfo").path("name").asText());
-
-        JsonNode list = JSON.readTree(lines[1]);
-        assertTrue(list.path("result").path("tools").size() >= 8);
-
-        JsonNode call = JSON.readTree(lines[2]);
-        assertFalse(call.has("error"));
-        String text = call.path("result").path("content").get(0).path("text").asText();
-        assertEquals(42.0, JSON.readTree(text).path("result").asDouble());
-    }
-
-
-    @Test
     void parsesQuotedCsvFieldsAndMultilineRecords() throws Exception {
         Path inputDir = Path.of("data/input");
         Files.createDirectories(inputDir);
@@ -413,58 +376,83 @@ class PlaceholderTest {
     }
 
     @Test
-    void servesAuthenticatedMcpOverHttp() throws Exception {
-        HttpServer server = Main.createHttpServer("test-secret", 0);
+    void servesAuthenticatedStreamableMcpOverHttp() throws Exception {
+        org.eclipse.jetty.server.Server server = McpSdkRuntime.createHttpServer("test-secret", 0);
         server.start();
         try {
-            int port = server.getAddress().getPort();
+            int port = ((org.eclipse.jetty.server.ServerConnector) server.getConnectors()[0]).getLocalPort();
+            URI endpoint = URI.create("http://127.0.0.1:" + port + "/mcp");
             HttpClient client = HttpClient.newHttpClient();
-            HttpRequest health = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health"))
-                .GET().build();
-            HttpResponse<String> healthResponse = client.send(health, HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, healthResponse.statusCode());
-            assertEquals("ok", healthResponse.body());
-            String payload = """
-                {"jsonrpc":"2.0","id":9,"method":"initialize","params":{}}
-                """;
 
-            HttpRequest unauthorized = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+            HttpResponse<String> health = client.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, health.statusCode());
+            assertEquals("ok", health.body());
+
+            String initializePayload = """
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"axiom-test","version":"1.0"}}}
+                """;
+            HttpRequest unauthorized = HttpRequest.newBuilder(endpoint)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(payload))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(initializePayload)).build();
             assertEquals(401, client.send(unauthorized, HttpResponse.BodyHandlers.ofString()).statusCode());
 
-            HttpRequest authorized = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+            HttpRequest initialize = HttpRequest.newBuilder(endpoint)
                 .header("Authorization", "Bearer test-secret")
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(payload))
-                .build();
-            HttpResponse<String> response = client.send(authorized, HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, response.statusCode());
-            assertEquals("axiom-engine", JSON.readTree(response.body())
+                .POST(HttpRequest.BodyPublishers.ofString(initializePayload)).build();
+            HttpResponse<String> initialized = client.send(initialize, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, initialized.statusCode());
+            assertEquals("axiom-engine", JSON.readTree(initialized.body())
                 .path("result").path("serverInfo").path("name").asText());
+            String sessionId = initialized.headers().firstValue("Mcp-Session-Id").orElseThrow();
 
-            String calculatePayload = """
-                {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"calculate","arguments":{"operation":"multiply","a":6,"b":7}}}
-                """;
-            HttpRequest calculate = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+            HttpRequest initializedNotification = HttpRequest.newBuilder(endpoint)
                 .header("Authorization", "Bearer test-secret")
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(calculatePayload))
+                .header("MCP-Protocol-Version", "2025-11-25")
+                .header("Mcp-Session-Id", sessionId)
+                .POST(HttpRequest.BodyPublishers.ofString(
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"))
                 .build();
-            HttpResponse<String> calculateResponse = client.send(calculate, HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, calculateResponse.statusCode());
-            String resultText = JSON.readTree(calculateResponse.body())
+            assertEquals(202, client.send(initializedNotification, HttpResponse.BodyHandlers.ofString()).statusCode());
+
+            HttpRequest listTools = HttpRequest.newBuilder(endpoint)
+                .header("Authorization", "Bearer test-secret")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", "2025-11-25")
+                .header("Mcp-Session-Id", sessionId)
+                .POST(HttpRequest.BodyPublishers.ofString(
+                    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}"))
+                .build();
+            HttpResponse<String> tools = client.send(listTools, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, tools.statusCode());
+            assertTrue(JSON.readTree(tools.body()).path("result").path("tools").size() >= 17);
+
+            HttpRequest calculate = HttpRequest.newBuilder(endpoint)
+                .header("Authorization", "Bearer test-secret")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", "2025-11-25")
+                .header("Mcp-Session-Id", sessionId)
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                    {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"calculate","arguments":{"operation":"multiply","a":6,"b":7}}}
+                    """))
+                .build();
+            HttpResponse<String> calculated = client.send(calculate, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, calculated.statusCode());
+            String resultText = JSON.readTree(calculated.body())
                 .path("result").path("content").get(0).path("text").asText();
             assertEquals(42.0, JSON.readTree(resultText).path("result").asDouble());
         } finally {
-            server.stop(0);
+            server.stop();
         }
     }
-
     @Test
     void keepsTaskResultUntilAcknowledgedThenDeletesIt() throws Exception {
         JsonNode args = JSON.createObjectNode()
