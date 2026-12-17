@@ -32,6 +32,7 @@ import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.EnumSet;
@@ -174,6 +175,9 @@ final class McpSdkRuntime {
         context.addServlet(new ServletHolder(transport), "/mcp");
         context.addFilter(new FilterHolder(new BearerAuthFilter(token)), "/mcp",
             EnumSet.of(DispatcherType.REQUEST));
+        context.addServlet(new ServletHolder(new ApiKeyAdminServlet()), "/admin/api-keys/*");
+        context.addFilter(new FilterHolder(new AdminAuthFilter(token)), "/admin/api-keys/*",
+            EnumSet.of(DispatcherType.REQUEST));
         server.setHandler(context);
         return server;
     }
@@ -211,14 +215,128 @@ final class McpSdkRuntime {
             }
             String authorization = httpRequest.getHeader("Authorization");
             byte[] supplied = authorization == null ? new byte[0] : authorization.getBytes(StandardCharsets.UTF_8);
+            if (MessageDigest.isEqual(expected, supplied)) {
+                chain.doFilter(request, response);
+                return;
+            }
+            if (authorization != null && authorization.startsWith("Bearer axm_live_")) {
+                try {
+                    if (ApiKeyStore.authenticate(authorization.substring("Bearer ".length()))) {
+                        chain.doFilter(request, response);
+                        return;
+                    }
+                } catch (Exception e) {
+                    httpResponse.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE,
+                        "API key verification storage is unavailable.");
+                    return;
+                }
+            }
+            httpResponse.setHeader("WWW-Authenticate", "Bearer");
+            httpResponse.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+        }
+
+        @Override public void destroy() {}
+    }
+
+    /** API-key management is restricted to the legacy owner/master token. */
+    private static final class AdminAuthFilter implements Filter {
+        private final byte[] expected;
+        private final String allowedOrigin;
+
+        private AdminAuthFilter(String token) {
+            this.expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
+            this.allowedOrigin = System.getenv("AXIOM_ALLOWED_ORIGIN");
+        }
+
+        @Override public void init(FilterConfig filterConfig) {}
+
+        @Override
+        public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
+                throws IOException, ServletException {
+            HttpServletRequest req = (HttpServletRequest) request;
+            HttpServletResponse res = (HttpServletResponse) response;
+            String origin = req.getHeader("Origin");
+            if (origin != null && (allowedOrigin == null || !allowedOrigin.equals(origin))) {
+                res.sendError(HttpServletResponse.SC_FORBIDDEN);
+                return;
+            }
+            String authorization = req.getHeader("Authorization");
+            byte[] supplied = authorization == null ? new byte[0] : authorization.getBytes(StandardCharsets.UTF_8);
             if (!MessageDigest.isEqual(expected, supplied)) {
-                httpResponse.setHeader("WWW-Authenticate", "Bearer");
-                httpResponse.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+                res.setHeader("WWW-Authenticate", "Bearer");
+                res.sendError(HttpServletResponse.SC_UNAUTHORIZED);
                 return;
             }
             chain.doFilter(request, response);
         }
 
         @Override public void destroy() {}
+    }
+
+    private static final class ApiKeyAdminServlet extends HttpServlet {
+        private static final int MAX_BODY_BYTES = 4096;
+
+        @Override
+        protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            try {
+                response.setContentType("application/json; charset=utf-8");
+                response.setHeader("Cache-Control", "no-store");
+                var array = JSON.createArrayNode();
+                for (ApiKeyStore.KeyInfo key : ApiKeyStore.list()) {
+                    var item = array.addObject();
+                    item.put("id", key.id());
+                    item.put("name", key.name());
+                    item.put("created_at", key.createdAt());
+                    item.put("active", key.active());
+                    item.put("usage_count", key.usageCount());
+                    item.put("last_used_at", key.lastUsedAt());
+                }
+                JSON.writeValue(response.getOutputStream(), array);
+            } catch (Exception e) {
+                response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "API key storage is unavailable.");
+            }
+        }
+
+        @Override
+        protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            try {
+                byte[] body = request.getInputStream().readNBytes(MAX_BODY_BYTES + 1);
+                if (body.length > MAX_BODY_BYTES) {
+                    response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+                    return;
+                }
+                JsonNode input = JSON.readTree(body);
+                String name = input == null ? null : input.path("name").asText(null);
+                ApiKeyStore.IssuedKey issued = ApiKeyStore.create(name);
+                response.setStatus(HttpServletResponse.SC_CREATED);
+                response.setContentType("application/json; charset=utf-8");
+                response.setHeader("Cache-Control", "no-store");
+                var result = JSON.createObjectNode();
+                result.put("id", issued.id());
+                result.put("name", issued.name());
+                result.put("token", issued.token());
+                result.put("created_at", issued.createdAt());
+                JSON.writeValue(response.getOutputStream(), result);
+            } catch (IllegalArgumentException e) {
+                response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+            } catch (Exception e) {
+                response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "API key storage is unavailable.");
+            }
+        }
+
+        @Override
+        protected void doDelete(HttpServletRequest request, HttpServletResponse response) throws IOException {
+            String path = request.getPathInfo();
+            String id = path == null ? "" : path.replace("/", "");
+            try {
+                if (!ApiKeyStore.revoke(id)) {
+                    response.sendError(HttpServletResponse.SC_NOT_FOUND);
+                    return;
+                }
+                response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+            } catch (Exception e) {
+                response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "API key storage is unavailable.");
+            }
+        }
     }
 }
