@@ -145,7 +145,7 @@ final class ApiKeyStore {
             r.path("usage_count").asLong(), r.path("last_used_at").asText(""));
     }
 
-    private static ObjectNode read(S3Client s3, String id) {
+    private static ObjectNode read(S3Client s3, String id) throws Exception {
         try {
             byte[] bytes = s3.getObject(GetObjectRequest.builder().bucket(bucket()).key(key(id)).build(),
                 ResponseTransformer.toBytes()).asByteArray();
