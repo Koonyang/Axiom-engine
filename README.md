@@ -273,3 +273,35 @@ The container runs as an unprivileged user. Keep the token in your hosting provi
 ## 무료 Render 운영
 
 VPS 없이 Render Free에서 운영하는 구성과 제한은 [deployment/RENDER_FREE_MODE.md](deployment/RENDER_FREE_MODE.md)를 참고하세요. 이 구성에서는 `execute_code`가 명시적으로 비활성화되며 별도 Sandbox Worker가 필요하지 않습니다.
+
+
+## In-memory CSV pipeline and adaptive sorting
+
+`pipeline_dataset` reads the source CSV once, applies up to 20 filters, optional grouped aggregations, and optional sorting in memory, then writes only the final CSV output. This avoids separate MCP round trips and intermediate CSV persistence for the combined workflow. The tool returns stage row counts and a small preview. Input files remain subject to the existing CSV size limit and the service's available memory.
+
+Example:
+
+```json
+{
+  "file": "sales.csv",
+  "filters": [
+    { "column": "salary", "operator": "gte", "value": "4000" }
+  ],
+  "condition_logic": "and",
+  "group": {
+    "group_column": "department",
+    "aggregations": [
+      { "operation": "count" },
+      { "operation": "mean", "numeric_column": "salary" }
+    ],
+    "decimal_places": 2
+  },
+  "sort": {
+    "column": "salary_mean",
+    "sort_type": "numeric",
+    "order": "desc"
+  }
+}
+```
+
+`sort_dataset` uses in-memory sorting for CSV inputs up to 12 MiB and retains external merge sort for larger files. The threshold is deliberately conservative for the memory limits of small hosted instances.
