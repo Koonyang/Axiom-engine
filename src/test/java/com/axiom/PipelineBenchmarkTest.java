@@ -24,6 +24,8 @@ class PipelineBenchmarkTest {
         }
         Path report = Path.of("build", "benchmark-results.json");
         Files.createDirectories(report.getParent());
-        Files.writeString(report, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(results));
+        String reportJson = JSON.writerWithDefaultPrettyPrinter().writeValueAsString(results);
+        Files.writeString(report, reportJson);
+        System.out.println("PIPELINE_BENCHMARK_RESULTS=" + reportJson);
     }
 }
