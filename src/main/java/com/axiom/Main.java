@@ -1164,7 +1164,8 @@ public final class Main {
                 String[] row = new String[headers.size()];
                 for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
                 rows.add(row);
-                if (rows.size() > 250_000) throw new IllegalArgumentException("pipeline_dataset은 메모리 안전을 위해 최대 250,000행까지 지원합니다. 더 큰 파일은 개별 도구를 사용하세요.");
+                if (rows.size() > 250_000 || (long) rows.size() * headers.size() > 5_000_000)
+                    throw new IllegalArgumentException("pipeline_dataset 메모리 한도를 초과했습니다(최대 250,000행, 5,000,000셀). 더 큰 파일은 개별 도구를 사용하세요.");
             }
         }
         long inputRows = rows.size();
@@ -1225,7 +1226,12 @@ public final class Main {
             for (String[] row : rows) {
                 checkCancellation();
                 String key = row[groupIndex];
-                GroupAccumulator acc = grouped.computeIfAbsent(key, ignored -> new GroupAccumulator());
+                GroupAccumulator acc = grouped.get(key);
+                if (acc == null) {
+                    if (grouped.size() >= 1000) throw new IllegalArgumentException("그룹 수는 최대 1000개로 제한됩니다.");
+                    acc = new GroupAccumulator();
+                    grouped.put(key, acc);
+                }
                 acc.rows++;
                 for (GroupAggregation aggregation : aggregations) {
                     if (aggregation.valueIndex < 0) continue;
@@ -1432,7 +1438,7 @@ public final class Main {
                 for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
                 if ("numeric".equals(sortType)) parseFiniteSortNumber(row[index]);
                 rows.add(row);
-                if (rows.size() > 150_000) return null;
+                if (rows.size() > 150_000 || (long) rows.size() * headers.size() > 2_000_000) return null;
             }
         }
         int index = headers.indexOf(column);
