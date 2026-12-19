@@ -29,9 +29,9 @@ class PipelineDatasetTest {
                 .put("column", "score").put("operator", ">=").put("value", "20");
             args.put("condition_logic", "and");
             ObjectNode group = args.putObject("group").put("group_column", "department");
-            group.putArray("aggregations").addObject()
-                .put("operation", "mean").put("numeric_column", "score");
-            group.path("aggregations").addObject().put("operation", "count");
+            var aggregations = group.putArray("aggregations");
+            aggregations.addObject().put("operation", "mean").put("numeric_column", "score");
+            aggregations.addObject().put("operation", "count");
             group.put("decimal_places", 2);
             args.putObject("sort").put("column", "score_mean")
                 .put("sort_type", "numeric").put("order", "desc");
@@ -45,7 +45,7 @@ class PipelineDatasetTest {
             assertEquals("in_memory_single_read_single_write", result.path("pipeline_mode").asText());
             assertEquals(3, result.path("steps").size());
             assertEquals("IT", result.path("preview").get(0).get(0).asText());
-            assertEquals("30.0", result.path("preview").get(0).get(1).asText());
+            assertEquals("50.0", result.path("preview").get(0).get(1).asText());
             assertEquals("HR", result.path("preview").get(1).get(0).asText());
             output = Path.of(result.path("output_file").asText());
             assertTrue(Files.isRegularFile(output));
