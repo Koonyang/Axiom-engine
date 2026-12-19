@@ -32,7 +32,7 @@ class PipelineBenchmarkTest {
         assertTrue(wide.path("pipeline_skipped").asBoolean());
         assertEquals("external_merge_sort", wide.path("sort_algorithm").asText());
         assertTrue(wide.path("jvm_max_heap_bytes").asLong() > 0);
-        assertTrue(wide.path("jvm_heap_peak_used_bytes").asLong() > 0);
+        assertTrue(wide.path("jvm_heap_pool_peak_sum_bytes").asLong() > 0);
     }
 
     @Test
