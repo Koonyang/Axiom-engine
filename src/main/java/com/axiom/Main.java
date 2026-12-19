@@ -1642,7 +1642,13 @@ public final class Main {
             ExternalSortSupport.MergeStats mergeStats = ExternalSortSupport.merge(runFiles, output, tempDir,
                 fanIn,
                 (left, right) -> compareSortValues(left[sortIndex], right[sortIndex], sortType, order),
-                runIo, Main::checkCancellation);
+                runIo,
+                "numeric".equals(sortType)
+                    ? row -> "desc".equals(order)
+                        ? -parseFiniteSortNumber(row[sortIndex])
+                        : parseFiniteSortNumber(row[sortIndex])
+                    : null,
+                Main::checkCancellation);
             rowsSorted = mergeStats.rows();
             long mergeMs = (System.nanoTime() - mergeStarted) / 1_000_000L;
             ObjectNode result = JSON.createObjectNode();
