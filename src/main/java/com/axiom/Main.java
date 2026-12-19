@@ -1326,6 +1326,11 @@ public final class Main {
         if (!Set.of("asc", "desc").contains(order))
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
 
+        // Keep small CSVs entirely in memory; retain external merge sort for larger inputs.
+        if (Files.size(input) <= 12L * 1024 * 1024) {
+            return sortDatasetInMemory(input, column, sortType, order);
+        }
+
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         Files.createDirectories(OUTPUT);
         Path tempDir = Files.createTempDirectory(OUTPUT, "sort-runs-");
@@ -1406,6 +1411,50 @@ public final class Main {
                 });
             } catch (IOException ignored) { }
         }
+    }
+
+
+    private static ObjectNode sortDatasetInMemory(Path input, String column, String sortType, String order) throws IOException {
+        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        List<String> headers;
+        List<String[]> rows = new ArrayList<>();
+        try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
+             CSVParser parser = format.parse(reader)) {
+            headers = parser.getHeaderNames();
+            validateCsvHeaders(headers);
+            int index = headers.indexOf(column);
+            if (index < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
+            for (CSVRecord record : parser) {
+                checkCancellation();
+                String[] row = new String[headers.size()];
+                for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
+                if ("numeric".equals(sortType)) parseFiniteSortNumber(row[index]);
+                rows.add(row);
+            }
+        }
+        int index = headers.indexOf(column);
+        rows.sort((left, right) -> compareSortValues(left[index], right[index], sortType, order));
+        Path output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
+        try (Writer writer = new BufferedWriter(Files.newBufferedWriter(output, StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024);
+             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+            printer.printRecord(headers);
+            for (String[] row : rows) { checkCancellation(); printer.printRecord((Object[]) row); }
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(output); throw e;
+        }
+        ObjectNode result = JSON.createObjectNode();
+        result.put("success", true);
+        result.put("output_file", ROOT.relativize(output).toString());
+        result.put("rows_sorted", rows.size());
+        result.put("output_rows", rows.size());
+        result.set("output_columns", JSON.valueToTree(headers));
+        result.put("column", column);
+        result.put("sort_type", sortType);
+        result.put("order", order);
+        result.put("sort_algorithm", "in_memory_sort");
+        result.put("sort_runs", 0);
+        return result;
     }
 
     private static Path writeSortRun(Path tempDir, List<String> headers, List<String[]> rows,
