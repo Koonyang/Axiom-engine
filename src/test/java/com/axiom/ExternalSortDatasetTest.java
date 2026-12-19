@@ -276,6 +276,8 @@ class ExternalSortDatasetTest {
             assertEquals(64, result.path("sort_merge_fan_in").asInt());
             assertTrue(result.path("sort_merge_passes").asInt() >= 1);
             assertTrue(result.path("sort_intermediate_files").asInt() >= 1);
+            assertTrue(result.path("sort_intermediate_merge_ms").asLong(-1) >= 0);
+            assertTrue(result.path("sort_final_merge_ms").asLong(-1) >= 0);
             assertEquals(WIDE_ROWS, result.path("rows_sorted").asInt());
             output = Path.of(result.path("output_file").asText());
             assertSortedDescendingAndStable(output);
