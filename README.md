@@ -54,6 +54,7 @@ Render Free의 로컬 파일은 재시작·재배포 시 사라집니다. 이를
 ## MCP 도구
 - `calculate`: add, subtract, multiply, divide, power, modulo
 - `matrix_operation`: 최대 128×128 행렬 곱셈
+- `upload_dataset`: CSV 텍스트를 서버 입력 폴더에 업로드
 - `import_dataset_from_url`: 공개 `https://raw.githubusercontent.com/` CSV를 서버에서 직접 다운로드. 필수 인자는 `file`(저장할 `.csv` 파일명)과 `url`(GitHub Raw URL)
 - `analyze_dataset`: CSV 숫자 열 요약 통계. JSON 통계와 함께 요약 CSV를 `data/output/`에 생성하고 행·열 메타데이터 반환
 - `group_dataset`: 지정한 열을 기준으로 그룹화하고 count, sum, mean, min, max 집계 (그룹 최대 1000개; 숫자 집계는 유효한 숫자 값만 사용). 기존 JSON 결과와 함께 `data/output/`에 CSV 결과 파일을 생성하며, 반환된 `output_file`을 `read_dataset_chunk` 및 `filter_dataset`의 입력으로 재사용 가능
