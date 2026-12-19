@@ -39,6 +39,23 @@ class PipelineBenchmarkTest {
     }
 
     @Test
+    void retainedBenchmarkOutputCanBeDeletedThroughOutputCleanupTool() throws Exception {
+        Method benchmark = Main.class.getDeclaredMethod("benchmarkDataset", JsonNode.class);
+        benchmark.setAccessible(true);
+        ObjectNode result = (ObjectNode) benchmark.invoke(null,
+            JSON.createObjectNode().put("size_mib", 5).put("retain_sort_output", true));
+        String outputFile = result.path("sort_output_file").asText();
+        assertTrue(outputFile.startsWith("data/output/"), outputFile);
+        Path output = Path.of(outputFile);
+        assertTrue(Files.exists(output), "retained sort output missing: " + output);
+        Method delete = Main.class.getDeclaredMethod("deleteOutputDataset", JsonNode.class);
+        delete.setAccessible(true);
+        ObjectNode deleted = (ObjectNode) delete.invoke(null, JSON.createObjectNode().put("file", outputFile));
+        assertTrue(deleted.path("success").asBoolean(), deleted.toPrettyString());
+        assertTrue(!Files.exists(output), "output file should be deleted");
+    }
+
+    @Test
     void twentyFiveMiBAndWideColumnBenchmarksVerifyExternalSortFallback() throws Exception {
         Method method = Main.class.getDeclaredMethod("benchmarkDataset", JsonNode.class);
         method.setAccessible(true);

@@ -40,6 +40,16 @@ final class R2StorageSync {
     static void persistToolResult(String toolName, JsonNode result, Path input, Path output) throws IOException {
         if (!configured()) return;
         try (S3Client s3 = client()) {
+            if ("delete_output_dataset".equals(toolName)) {
+                String filename = result.path("deleted").asText("");
+                if (filename.startsWith("data/output/")) {
+                    s3.deleteObject(DeleteObjectRequest.builder()
+                        .bucket(required("AXIOM_S3_BUCKET"))
+                        .key("output/" + safeFilename(filename.substring("data/output/".length())))
+                        .build());
+                }
+                return;
+            }
             if ("delete_dataset".equals(toolName)) {
                 String filename = result.path("deleted").asText("");
                 if (!filename.isBlank()) {
