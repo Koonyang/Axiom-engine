@@ -57,7 +57,7 @@ public final class Main {
         addTool(tools, "import_dataset_from_url", "공개 GitHub Raw URL에서 CSV를 서버로 직접 가져오기 (최대 25 MiB)", schema("file", "string", "url", "string"));
         addTool(tools, "delete_dataset", "서버 입력 폴더의 CSV 파일 삭제", schema("file", "string"));
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
-        addTool(tools, "benchmark_dataset", "서버 내부에서 합성 CSV를 생성해 실제 CSV 처리 성능과 정확성을 검증 (5 또는 20 MiB)", schema("size_mib", "integer"));
+        addTool(tools, "benchmark_dataset", "서버 내부 합성 CSV 성능·정확성 검증 (5/20/25 MiB, wide_columns로 최대 256열)", benchmarkSchema());
         addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다.", groupSchema());
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
