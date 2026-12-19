@@ -1473,6 +1473,7 @@ public final class Main {
         Path output = null;
         List<String> headers;
         int columnIndex;
+        int maxChunkRowsUsed = 0;
         long rowsSorted = 0;
         try {
             try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
@@ -1483,7 +1484,6 @@ public final class Main {
                 if (columnIndex < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
                 List<String[]> chunk = new ArrayList<>(SORT_CHUNK_ROWS);
                 long chunkEstimatedMemoryBytes = 0;
-                int maxChunkRowsUsed = 0;
                 for (CSVRecord record : parser) {
                     checkCancellation();
                     String[] row = new String[headers.size()];
