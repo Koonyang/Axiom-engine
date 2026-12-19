@@ -62,7 +62,7 @@ final class McpSdkRuntime {
     }
 
     private static McpSyncServer configureServer(McpServer.SyncSpecification<?> builder, McpJsonMapper mapper) {
-        builder.serverInfo("axiom-engine", "0.2.0")
+        builder.serverInfo("axiom-engine", "0.3.0")
             .jsonMapper(mapper)
             .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build());
 
