@@ -1610,6 +1610,7 @@ public final class Main {
         result.put("sort_runs", 0);
         result.put("sort_estimated_memory_bytes", estimatedMemoryBytes);
         result.put("sort_memory_budget_bytes", memoryBudgetBytes);
+        result.put("sort_chunk_memory_budget_bytes", SORT_CHUNK_MEMORY_BUDGET_BYTES);
         result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
         return result;
     }
