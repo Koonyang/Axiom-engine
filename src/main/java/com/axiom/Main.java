@@ -358,11 +358,13 @@ public final class Main {
             ObjectNode sorted = sortDataset(sortArgs);
             addMeasurement(measurements, "sort", started, beforeHeap, usedHeap(), sorted);
             long sortedRows = sorted.path("rows_sorted").asLong(-1);
-            boolean sortOrderCorrect = isSortedCsv(ROOT.resolve(sorted.path("output_file").asText()).normalize(),
-                "score", "numeric", "desc");
+            Path sortedOutput = ROOT.resolve(sorted.path("output_file").asText()).normalize();
+            boolean sortOrderCorrect = isSortedCsv(sortedOutput, "score", "numeric", "desc");
+            boolean sortStabilityCorrect = isStableNumericCsv(sortedOutput, "score", "id", "desc");
             result.put("sort_rows_actual", sortedRows);
             result.put("sort_order_correct", sortOrderCorrect);
-            result.put("sort_correct", sortedRows == rows && sortOrderCorrect);
+            result.put("sort_stability_correct", sortStabilityCorrect);
+            result.put("sort_correct", sortedRows == rows && sortOrderCorrect && sortStabilityCorrect);
             result.put("sort_algorithm", sorted.path("sort_algorithm").asText());
             result.put("sort_runs", sorted.path("sort_runs").asInt());
             result.put("sort_chunk_rows", sorted.path("sort_chunk_rows").asInt());
@@ -379,6 +381,9 @@ public final class Main {
             result.put("sort_merge_rewritten_runs", sorted.path("sort_merge_rewritten_runs").asInt(-1));
             result.put("sort_max_file_descriptors", sorted.path("sort_max_file_descriptors").asLong(-1));
             result.put("sort_merge_passes", sorted.path("sort_merge_passes").asInt(-1));
+            result.put("sort_merge_comparisons", sorted.path("sort_merge_comparisons").asLong(-1));
+            result.put("sort_numeric_key_extractions", sorted.path("sort_numeric_key_extractions").asLong(-1));
+            result.put("sort_numeric_key_parse_baseline_estimate", sorted.path("sort_numeric_key_parse_baseline_estimate").asLong(-1));
             result.put("sort_intermediate_files", sorted.path("sort_intermediate_files").asInt(-1));
             result.put("sort_intermediate_merge_ms", sorted.path("sort_intermediate_merge_ms").asLong(-1));
             result.put("sort_final_merge_ms", sorted.path("sort_final_merge_ms").asLong(-1));
@@ -465,6 +470,31 @@ public final class Main {
                 if ("numeric".equals(sortType)) parseFiniteSortNumber(current);
                 if (previous != null && compareSortValues(previous, current, sortType, order) > 0) return false;
                 previous = current;
+            }
+            return true;
+        } catch (IllegalArgumentException e) { return false; }
+    }
+
+    private static boolean isStableNumericCsv(Path file, String keyColumn, String sequenceColumn,
+                                               String order) throws IOException {
+        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+             CSVParser parser = format.parse(reader)) {
+            List<String> headers = parser.getHeaderNames();
+            int keyIndex = headers.indexOf(keyColumn);
+            int sequenceIndex = headers.indexOf(sequenceColumn);
+            if (keyIndex < 0 || sequenceIndex < 0) return false;
+            Double previousKey = null;
+            long previousSequence = Long.MIN_VALUE;
+            for (CSVRecord record : parser) {
+                checkCancellation();
+                if (keyIndex >= record.size() || sequenceIndex >= record.size()) return false;
+                double key = parseFiniteSortNumber(record.get(keyIndex));
+                long sequence = Long.parseLong(record.get(sequenceIndex));
+                if (previousKey != null && Double.compare(previousKey, key) == 0
+                    && sequence < previousSequence) return false;
+                previousKey = key;
+                previousSequence = sequence;
             }
             return true;
         } catch (IllegalArgumentException e) { return false; }
@@ -1674,6 +1704,9 @@ public final class Main {
             result.put("sort_merge_rewritten_runs", mergeStats.rewrittenRuns());
             result.put("sort_max_file_descriptors", maxDescriptors);
             result.put("sort_merge_passes", mergeStats.intermediatePasses());
+            result.put("sort_merge_comparisons", mergeStats.comparisons());
+            result.put("sort_numeric_key_extractions", mergeStats.numericKeyExtractions());
+            result.put("sort_numeric_key_parse_baseline_estimate", mergeStats.comparisons() * 2L);
             result.put("sort_intermediate_files", mergeStats.intermediateFiles());
             result.put("sort_intermediate_merge_ms", mergeStats.intermediateMergeMs());
             result.put("sort_final_merge_ms", mergeStats.finalMergeMs());
