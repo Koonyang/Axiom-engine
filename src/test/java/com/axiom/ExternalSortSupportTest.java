@@ -123,6 +123,46 @@ class ExternalSortSupportTest {
     }
 
     @Test
+    void numericMergeCachesEachCursorKeyAndPreservesStableDescendingOrder() throws Exception {
+        Path dir = Files.createTempDirectory("ext-sort-numeric-");
+        TsvIo io = new TsvIo();
+        List<Path> runs = new ArrayList<>();
+        List<String[]> expected = new ArrayList<>();
+        String[][] values = {
+            {{"9", "a"}, {"5", "b"}, {"5", "c"}, {"1", "d"}},
+            {{"8", "e"}, {"5", "f"}, {"2", "g"}, {"1", "h"}}
+        };
+        for (int r = 0; r < values.length; r++) {
+            Path run = dir.resolve(String.format("run-%05d.tsv", r));
+            try (ExternalSortSupport.RowSink sink = io.create(run)) {
+                for (String[] row : values[r]) {
+                    sink.write(row);
+                    expected.add(row);
+                }
+            }
+            runs.add(run);
+        }
+        expected.sort((left, right) -> Double.compare(
+            Double.parseDouble(right[0]), Double.parseDouble(left[0])));
+        AtomicInteger keyCalls = new AtomicInteger();
+
+        ExternalSortSupport.MergeStats stats = ExternalSortSupport.merge(
+            runs, dir.resolve("final.tsv"), dir, 2,
+            (left, right) -> Double.compare(Double.parseDouble(right[0]), Double.parseDouble(left[0])),
+            io, row -> {
+                keyCalls.incrementAndGet();
+                return -Double.parseDouble(row[0]);
+            }, () -> { });
+
+        List<String[]> actual = readRows(dir.resolve("final.tsv"));
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) assertArrayEquals(expected.get(i), actual.get(i), "row " + i);
+        assertEquals(expected.size(), keyCalls.get(), "each row key should be parsed once in the final merge");
+        assertEquals(expected.size(), stats.rows());
+        assertEquals(0, io.open.get());
+    }
+
+    @Test
     void runsWithinFanInNeedNoIntermediatePass() throws Exception {
         Path dir = Files.createTempDirectory("ext-sort-support-");
         TsvIo io = new TsvIo();
