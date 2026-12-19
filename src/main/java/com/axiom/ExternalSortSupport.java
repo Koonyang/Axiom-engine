@@ -41,7 +41,8 @@ final class ExternalSortSupport {
         RowSink create(Path target) throws IOException;
     }
 
-    record MergeStats(int intermediatePasses, int intermediateFiles, long rows) { }
+    record MergeStats(int intermediatePasses, int intermediateFiles, long rows,
+                      long intermediateMergeMs, long finalMergeMs) { }
 
     /**
      * Heap share reserved for all external sorts together: a fixed fraction of the maximum heap,
@@ -72,6 +73,7 @@ final class ExternalSortSupport {
         List<Path> current = new ArrayList<>(runs);
         List<Path> intermediates = new ArrayList<>();
         int passes = 0;
+        long intermediateStarted = System.nanoTime();
         try {
             while (current.size() > fanIn) {
                 List<Path> next = new ArrayList<>();
@@ -87,9 +89,12 @@ final class ExternalSortSupport {
                 current = next;
                 passes++;
             }
+            long finalStarted = System.nanoTime();
+            long intermediateMs = (finalStarted - intermediateStarted) / 1_000_000L;
             long rows = mergeGroup(current, target, comparator, io, cancelCheck);
             for (Path consumed : current) deleteQuietly(consumed);
-            return new MergeStats(passes, intermediates.size(), rows);
+            return new MergeStats(passes, intermediates.size(), rows, intermediateMs,
+                (System.nanoTime() - finalStarted) / 1_000_000L);
         } catch (IOException | RuntimeException e) {
             for (Path intermediate : intermediates) deleteQuietly(intermediate);
             throw e;

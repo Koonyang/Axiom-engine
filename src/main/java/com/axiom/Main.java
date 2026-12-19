@@ -358,6 +358,12 @@ public final class Main {
             result.put("sort_chunk_memory_budget_bytes", sorted.path("sort_chunk_memory_budget_bytes").asLong(-1));
             result.put("sort_run_generation_ms", sorted.path("sort_run_generation_ms").asLong(-1));
             result.put("sort_merge_ms", sorted.path("sort_merge_ms").asLong(-1));
+            result.put("sort_chunk_requested_memory_budget_bytes", sorted.path("sort_chunk_requested_memory_budget_bytes").asLong(-1));
+            result.put("sort_merge_fan_in", sorted.path("sort_merge_fan_in").asInt(-1));
+            result.put("sort_merge_passes", sorted.path("sort_merge_passes").asInt(-1));
+            result.put("sort_intermediate_files", sorted.path("sort_intermediate_files").asInt(-1));
+            result.put("sort_intermediate_merge_ms", sorted.path("sort_intermediate_merge_ms").asLong(-1));
+            result.put("sort_final_merge_ms", sorted.path("sort_final_merge_ms").asLong(-1));
             rememberOutput(generatedOutputs, sorted);
 
             boolean pipelineEligible = rows * (4L + wideColumns) <= 5_000_000L;
@@ -1610,6 +1616,8 @@ public final class Main {
             result.put("sort_merge_fan_in", ExternalSortSupport.MAX_MERGE_FAN_IN);
             result.put("sort_merge_passes", mergeStats.intermediatePasses());
             result.put("sort_intermediate_files", mergeStats.intermediateFiles());
+            result.put("sort_intermediate_merge_ms", mergeStats.intermediateMergeMs());
+            result.put("sort_final_merge_ms", mergeStats.finalMergeMs());
             // Only the in-memory vs external decision uses this value; it does not limit the external sort.
             result.put("sort_memory_budget_bytes", inMemoryBudget);
             result.put("sort_memory_budget_scope", "in_memory_gate_only");
