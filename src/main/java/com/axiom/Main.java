@@ -532,7 +532,7 @@ public final class Main {
     private static ObjectNode importDatasetFromUrl(JsonNode a) throws IOException {
         String name = requiredText(a, "file");
         String rawUrl = requiredText(a, "url");
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".csv") || name.contains("/") || name.contains("\\\\")
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".csv") || name.contains("/") || name.contains("\\")
                 || name.equals(".") || name.equals("..")) {
             throw new IllegalArgumentException("파일명은 경로 없는 .csv 파일명이어야 합니다.");
         }
