@@ -54,17 +54,57 @@ Render Free의 로컬 파일은 재시작·재배포 시 사라집니다. 이를
 ## MCP 도구
 - `calculate`: add, subtract, multiply, divide, power, modulo
 - `matrix_operation`: 최대 128×128 행렬 곱셈
+- `import_dataset_from_url`: 공개 `https://raw.githubusercontent.com/` CSV를 서버에서 직접 다운로드. 필수 인자는 `file`(저장할 `.csv` 파일명)과 `url`(GitHub Raw URL)
 - `analyze_dataset`: CSV 숫자 열 요약 통계. JSON 통계와 함께 요약 CSV를 `data/output/`에 생성하고 행·열 메타데이터 반환
 - `group_dataset`: 지정한 열을 기준으로 그룹화하고 count, sum, mean, min, max 집계 (그룹 최대 1000개; 숫자 집계는 유효한 숫자 값만 사용). 기존 JSON 결과와 함께 `data/output/`에 CSV 결과 파일을 생성하며, 반환된 `output_file`을 `read_dataset_chunk` 및 `filter_dataset`의 입력으로 재사용 가능
 - `read_dataset_chunk`: CSV를 offset/limit으로 페이지 단위 조회 (한 번에 최대 500행)
 - `sort_dataset`: 입력 CSV 또는 처리 결과 CSV를 지정한 열 기준으로 정렬 (text/numeric, asc/desc; 원본 유지). 출력 파일과 행·열 메타데이터 반환
-- `filter_dataset`: 입력 CSV 또는 처리 결과 CSV의 행 필터링. `conditions` 배열로 최대 20개 조건을 한 번에 적용하고 `condition_logic`은 `and`(기본값) 또는 `or`로 지정. `include_preview=false` 또는 `preview_limit=0`으로 미리보기 생략, `response_format=csv`로 짧은 CSV 요약 응답 선택 가능. 기존 단일 `column`/`operator`/`value` 인자도 호환
+- `filter_dataset`: 아래 입력 스키마와 예시 참고. 숫자 비교값도 `value`에 문자열로 전달
 - `transform_file`: 입력 CSV 또는 처리 결과 CSV에서 `select_columns`(열 선택), `drop_columns`(열 제거), `rename_columns`(열 이름 변경)를 조합해 새 CSV 생성. 선택/제거는 동시에 사용할 수 없으며, 원본은 보존하고 결과 행·열 메타데이터 반환
 - `add_column_dataset`: 입력 CSV 또는 처리 결과 CSV의 숫자 열에 상수를 더하기/빼기/곱하기/나누기해 새 열을 추가한 CSV 생성. 기존 열은 보존하고 숫자가 아닌 값, 중복 열 이름, 0 나누기, 비유한 결과는 오류 처리
 - `submit_batch`: 지원 도구(calculate, matrix_operation, analyze_dataset, group_dataset, read_dataset_chunk, sort_dataset, filter_dataset, transform_file, add_column_dataset)를 백그라운드에서 비동기 실행. `tool_name`과 `arguments`를 전달
 - `get_task_status`, `get_task_result`, `acknowledge_task`, `cancel_task`
 - `get_task_result`는 같은 결과를 여러 번 반환합니다. AI가 결과를 가져간 뒤 `acknowledge_task`를 호출하면 작업 기록이 즉시 삭제됩니다. 회수 확인을 놓친 완료 작업은 최대 30분의 임시 보관 후 정리됩니다.
 - `execute_code`: 별도 인증 Sandbox Worker를 통한 격리 Java 실행 (기본 비활성화)
+
+
+### `filter_dataset` 입력 스키마 (실제 런타임 기준)
+
+MCP 서버가 등록하는 스키마는 `Main.filterSchema()`에서 생성됩니다. 필드명과 자료형은 다음과 같습니다.
+
+| 위치 | 필드 | 자료형 | 필수 | 설명 |
+|---|---|---|---|---|
+| 최상위 | `file` | string | 예 | 입력 CSV 파일명 또는 처리 결과 파일 경로 |
+| 최상위 | `column` | string | 아니요 | 단일 조건의 열 이름 |
+| 최상위 | `operator` | string | 아니요 | 단일 조건 연산자 |
+| 최상위 | `value` | string | 아니요 | 단일 조건 비교값. 숫자도 문자열로 전달 |
+| 최상위 | `conditions` | array | 아니요 | 다중 조건 배열, 1~20개 |
+| 조건 항목 | `column` | string | 예 | 비교할 열 |
+| 조건 항목 | `operator` | string | 예 | 비교 연산자 |
+| 조건 항목 | `value` | string | 예 | 비교값. 숫자도 문자열로 전달 |
+| 최상위 | `condition_logic` | string | 아니요 | `and` 또는 `or` (기본값 `and`) |
+| 최상위 | `include_preview` | boolean | 아니요 | 미리보기 포함 여부 (기본값 true) |
+| 최상위 | `preview_limit` | integer | 아니요 | 미리보기 행 수, 0~20 (기본값 20) |
+| 최상위 | `response_format` | string | 아니요 | `json` 또는 `csv` (기본값 `json`) |
+
+**주의:** 파일 인자 이름은 `filename`이 아니라 `file`입니다. 조건의 `value`는 JSON 숫자(`5000000`)가 아니라 문자열(`"5000000"`)이어야 합니다. 단일 조건을 쓸 때는 `column`, `operator`, `value`를 최상위에 지정하고, 다중 조건을 쓸 때는 `conditions` 배열을 사용합니다. 두 방식을 혼합하지 않는 것을 권장합니다.
+
+다중 조건 예시:
+
+~~~json
+{
+  "file": "2014_usa_states.csv",
+  "conditions": [
+    { "column": "Population", "operator": "gte", "value": "5000000" },
+    { "column": "Rank", "operator": "lte", "value": "10" }
+  ],
+  "condition_logic": "and",
+  "include_preview": false,
+  "response_format": "csv"
+}
+~~~
+
+`response_format: "csv"`는 처리된 전체 행을 응답 본문으로 반환하는 옵션이 아니라, 처리 건수와 출력 파일 경로 등을 담은 짧은 요약 CSV를 반환합니다. 실제 필터 결과 전체는 `output_file`에 저장되며 `read_dataset_chunk`로 읽을 수 있습니다.
 
 ## 현재 제한 및 보안
 이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `analyze_dataset`, `group_dataset`, `filter_dataset`, `sort_dataset`은 결과 CSV를 `data/output/`에 생성하며, `read_dataset_chunk`와 후속 `filter_dataset`, `sort_dataset`, `group_dataset`, `transform_file`에서 이 파일을 재사용할 수 있습니다. `transform_file`은 열 선택·제거·이름 변경을 지원하며 RFC 4180 CSV의 따옴표, 쉼표, 줄바꿈 값을 보존합니다. 각 결과는 JSON 미리보기/통계와 함께 `output_file`, `output_rows`, `output_columns` 메타데이터를 제공합니다. `sort_dataset`은 5,000행 단위의 외부 병합 정렬을 사용합니다. 각 청크를 임시 CSV run으로 정렬한 뒤 우선순위 큐로 병합하므로 전체 행을 메모리에 적재하지 않습니다. 임시 run 파일은 성공·실패·취소 시 정리하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다.
