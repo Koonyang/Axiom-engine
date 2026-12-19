@@ -48,7 +48,7 @@ final class R2StorageSync {
                 }
                 return;
             }
-            if ("upload_dataset".equals(toolName)) {
+            if ("upload_dataset".equals(toolName) || "import_dataset_from_url".equals(toolName)) {
                 String filename = result.path("file").asText("");
                 if (!filename.isBlank()) upload(s3, input.resolve(safeFilename(filename)), "input/" + filename);
                 return;

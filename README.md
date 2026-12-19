@@ -58,7 +58,7 @@ Render Free의 로컬 파일은 재시작·재배포 시 사라집니다. 이를
 - `group_dataset`: 지정한 열을 기준으로 그룹화하고 count, sum, mean, min, max 집계 (그룹 최대 1000개; 숫자 집계는 유효한 숫자 값만 사용). 기존 JSON 결과와 함께 `data/output/`에 CSV 결과 파일을 생성하며, 반환된 `output_file`을 `read_dataset_chunk` 및 `filter_dataset`의 입력으로 재사용 가능
 - `read_dataset_chunk`: CSV를 offset/limit으로 페이지 단위 조회 (한 번에 최대 500행)
 - `sort_dataset`: 입력 CSV 또는 처리 결과 CSV를 지정한 열 기준으로 정렬 (text/numeric, asc/desc; 원본 유지). 출력 파일과 행·열 메타데이터 반환
-- `filter_dataset`: 입력 CSV 또는 처리 결과 CSV의 행 필터링. 출력 파일, 행·열 메타데이터 및 최대 20행 미리보기 반환
+- `filter_dataset`: 입력 CSV 또는 처리 결과 CSV의 행 필터링. `conditions` 배열로 최대 20개 조건을 한 번에 적용하고 `condition_logic`은 `and`(기본값) 또는 `or`로 지정. `include_preview=false` 또는 `preview_limit=0`으로 미리보기 생략, `response_format=csv`로 짧은 CSV 요약 응답 선택 가능. 기존 단일 `column`/`operator`/`value` 인자도 호환
 - `transform_file`: 입력 CSV 또는 처리 결과 CSV에서 `select_columns`(열 선택), `drop_columns`(열 제거), `rename_columns`(열 이름 변경)를 조합해 새 CSV 생성. 선택/제거는 동시에 사용할 수 없으며, 원본은 보존하고 결과 행·열 메타데이터 반환
 - `add_column_dataset`: 입력 CSV 또는 처리 결과 CSV의 숫자 열에 상수를 더하기/빼기/곱하기/나누기해 새 열을 추가한 CSV 생성. 기존 열은 보존하고 숫자가 아닌 값, 중복 열 이름, 0 나누기, 비유한 결과는 오류 처리
 - `submit_batch`: 지원 도구(calculate, matrix_operation, analyze_dataset, group_dataset, read_dataset_chunk, sort_dataset, filter_dataset, transform_file, add_column_dataset)를 백그라운드에서 비동기 실행. `tool_name`과 `arguments`를 전달
