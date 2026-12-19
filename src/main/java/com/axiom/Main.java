@@ -767,6 +767,10 @@ public final class Main {
         if (first == 'N' || first == 'I') return true; // NaN / Infinity (later excluded as non-finite)
         int i = (first == '+' || first == '-') ? 1 : 0;
         if (i == value.length()) return false;
+        // Preserve Java's hexadecimal floating-point syntax; it is uncommon,
+        // so defer its validation to Double.parseDouble.
+        if (i + 1 < value.length() && value.charAt(i) == '0'
+                && (value.charAt(i + 1) == 'x' || value.charAt(i + 1) == 'X')) return true;
         boolean digits = false;
         while (i < value.length() && Character.isDigit(value.charAt(i))) {
             digits = true;
