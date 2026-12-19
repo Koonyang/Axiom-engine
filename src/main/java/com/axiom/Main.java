@@ -1549,6 +1549,7 @@ public final class Main {
         Path tempDir = Files.createTempDirectory(OUTPUT, "sort-runs-");
         List<Path> runFiles = new ArrayList<>();
         Path output = null;
+        boolean completed = false;
         List<String> headers;
         int columnIndex;
         int maxChunkRowsUsed = 0;
@@ -1599,6 +1600,9 @@ public final class Main {
             long maxDescriptors = maxFileDescriptors();
             int fanIn = ExternalSortSupport.maxFanIn(mergeShareBytes, cursorBytes, maxDescriptors,
                 ExternalSortSupport.EXTERNAL_SORT_PERMITS);
+            if (fanIn < 2) {
+                throw new IllegalStateException("정렬 병합에 필요한 메모리 또는 파일 디스크립터가 부족합니다.");
+            }
             ExternalSortSupport.RunIo runIo = new ExternalSortSupport.RunIo() {
                 @Override public ExternalSortSupport.RowSource open(Path run) throws IOException {
                     return ExternalSortSupport.openBinaryRun(run, runHeaders.size());
@@ -1648,11 +1652,13 @@ public final class Main {
             result.put("sort_runs", runFiles.size());
             result.put("sort_run_generation_ms", runGenerationMs);
             result.put("sort_merge_ms", mergeMs);
+            completed = true;
             return result;
-        } catch (IOException | RuntimeException e) {
-            if (output != null) try { Files.deleteIfExists(output); } catch (IOException ignored) { }
-            throw e;
         } finally {
+            // Also runs for Errors such as OutOfMemoryError; never leave a partial CSV advertised as output.
+            if (!completed && output != null) {
+                try { Files.deleteIfExists(output); } catch (IOException ignored) { }
+            }
             for (Path run : runFiles) try { Files.deleteIfExists(run); } catch (IOException ignored) { }
             try (var paths = Files.walk(tempDir)) {
                 paths.sorted(Comparator.reverseOrder()).forEach(path -> {
