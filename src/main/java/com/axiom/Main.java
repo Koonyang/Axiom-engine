@@ -23,6 +23,7 @@ public final class Main {
     private static final long TASK_RESULT_TTL_MS = TimeUnit.MINUTES.toMillis(30);
     private static final long MAX_CSV_BYTES = 25L * 1024 * 1024;
     private static final int MAX_CSV_COLUMNS = 256;
+    private static final Semaphore IN_MEMORY_SORT_PERMIT = new Semaphore(1);
     private static final ThreadPoolExecutor JOBS = new ThreadPoolExecutor(
         2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(32),
         task -> {
@@ -424,8 +425,12 @@ public final class Main {
 
     static long inMemorySortBudgetBytes() {
         Runtime runtime = Runtime.getRuntime();
-        long maxHeap = runtime.maxMemory();
-        long available = Math.max(0L, maxHeap - usedHeap());
+        return calculateInMemorySortBudgetBytes(runtime.maxMemory(), usedHeap());
+    }
+
+    static long calculateInMemorySortBudgetBytes(long maxHeap, long usedHeapBytes) {
+        if (maxHeap <= 0 || usedHeapBytes < 0) return 0;
+        long available = Math.max(0L, maxHeap - Math.min(maxHeap, usedHeapBytes));
         long reserve = Math.max(32L * 1024 * 1024, maxHeap / 3);
         long safeAvailable = Math.max(0L, available - reserve);
         return Math.min(maxHeap / 4, safeAvailable);
@@ -1446,10 +1451,16 @@ public final class Main {
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
 
         // Keep small CSVs entirely in memory; retain external merge sort for larger inputs.
-        long inMemoryBudget = inMemorySortBudgetBytes();
-        if (Files.size(input) <= 20L * 1024 * 1024 && inMemoryBudget > 0) {
-            ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order, inMemoryBudget);
-            if (inMemory != null) return inMemory;
+        if (Files.size(input) <= 20L * 1024 * 1024 && IN_MEMORY_SORT_PERMIT.tryAcquire()) {
+            try {
+                long inMemoryBudget = inMemorySortBudgetBytes();
+                if (inMemoryBudget > 0) {
+                    ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order, inMemoryBudget);
+                    if (inMemory != null) return inMemory;
+                }
+            } finally {
+                IN_MEMORY_SORT_PERMIT.release();
+            }
         }
 
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
