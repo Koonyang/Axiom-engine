@@ -360,6 +360,11 @@ public final class Main {
             result.put("sort_merge_ms", sorted.path("sort_merge_ms").asLong(-1));
             result.put("sort_chunk_requested_memory_budget_bytes", sorted.path("sort_chunk_requested_memory_budget_bytes").asLong(-1));
             result.put("sort_merge_fan_in", sorted.path("sort_merge_fan_in").asInt(-1));
+            result.put("sort_merge_cursor_bytes_estimate", sorted.path("sort_merge_cursor_bytes_estimate").asLong(-1));
+            result.put("sort_merge_estimated_memory_bytes", sorted.path("sort_merge_estimated_memory_bytes").asLong(-1));
+            result.put("sort_merge_peak_open_files", sorted.path("sort_merge_peak_open_files").asInt(-1));
+            result.put("sort_merge_rewritten_runs", sorted.path("sort_merge_rewritten_runs").asInt(-1));
+            result.put("sort_max_file_descriptors", sorted.path("sort_max_file_descriptors").asLong(-1));
             result.put("sort_merge_passes", sorted.path("sort_merge_passes").asInt(-1));
             result.put("sort_intermediate_files", sorted.path("sort_intermediate_files").asInt(-1));
             result.put("sort_intermediate_merge_ms", sorted.path("sort_intermediate_merge_ms").asLong(-1));
@@ -1544,9 +1549,11 @@ public final class Main {
         Path tempDir = Files.createTempDirectory(OUTPUT, "sort-runs-");
         List<Path> runFiles = new ArrayList<>();
         Path output = null;
+        boolean completed = false;
         List<String> headers;
         int columnIndex;
         int maxChunkRowsUsed = 0;
+        long maxRowMergeBytes = 0;
         long rowsSorted = 0;
         long runGenerationStarted = System.nanoTime();
         try {
@@ -1565,6 +1572,7 @@ public final class Main {
                     if ("numeric".equals(sortType)) parseFiniteSortNumber(row[columnIndex]);
                     chunk.add(row);
                     chunkEstimatedMemoryBytes += estimateSortRowMemory(row);
+                    maxRowMergeBytes = Math.max(maxRowMergeBytes, ExternalSortSupport.estimateMergeRowBytes(row));
                     if (chunk.size() >= SORT_CHUNK_ROWS || chunkEstimatedMemoryBytes >= chunkMemoryBudgetBytes) {
                         maxChunkRowsUsed = Math.max(maxChunkRowsUsed, chunk.size());
                         runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
@@ -1584,16 +1592,29 @@ public final class Main {
             final int sortIndex = columnIndex;
             final Path finalOutput = output;
             final List<String> runHeaders = headers;
+            // Fan-in comes from this sort's share of the external pool (fixed fraction of max heap),
+            // the widest row seen and the descriptor limit; it does not depend on live heap use.
+            long mergeShareBytes = ExternalSortSupport.externalSortPoolBytes(Runtime.getRuntime().maxMemory())
+                / ExternalSortSupport.EXTERNAL_SORT_PERMITS;
+            long cursorBytes = ExternalSortSupport.mergeCursorBytes(maxRowMergeBytes);
+            long maxDescriptors = maxFileDescriptors();
+            int fanIn = ExternalSortSupport.maxFanIn(mergeShareBytes, cursorBytes, maxDescriptors,
+                ExternalSortSupport.EXTERNAL_SORT_PERMITS);
+            if (fanIn < 2) {
+                throw new IllegalStateException("정렬 병합에 필요한 메모리 또는 파일 디스크립터가 부족합니다.");
+            }
             ExternalSortSupport.RunIo runIo = new ExternalSortSupport.RunIo() {
                 @Override public ExternalSortSupport.RowSource open(Path run) throws IOException {
-                    return new SortRunCursor(0, run, runHeaders.size());
+                    return ExternalSortSupport.openBinaryRun(run, runHeaders.size());
                 }
                 @Override public ExternalSortSupport.RowSink create(Path target) throws IOException {
-                    return new CsvRunSink(target, runHeaders, target.equals(finalOutput));
+                    return target.equals(finalOutput)
+                        ? new CsvRunSink(target, runHeaders, true)
+                        : ExternalSortSupport.createBinaryRun(target);
                 }
             };
             ExternalSortSupport.MergeStats mergeStats = ExternalSortSupport.merge(runFiles, output, tempDir,
-                ExternalSortSupport.MAX_MERGE_FAN_IN,
+                fanIn,
                 (left, right) -> compareSortValues(left[sortIndex], right[sortIndex], sortType, order),
                 runIo, Main::checkCancellation);
             rowsSorted = mergeStats.rows();
@@ -1613,7 +1634,13 @@ public final class Main {
             result.put("sort_chunk_memory_budget_bytes", chunkMemoryBudgetBytes);
             result.put("sort_external_pool_bytes", ExternalSortSupport.externalSortPoolBytes(Runtime.getRuntime().maxMemory()));
             result.put("sort_external_concurrency", ExternalSortSupport.EXTERNAL_SORT_PERMITS);
-            result.put("sort_merge_fan_in", ExternalSortSupport.MAX_MERGE_FAN_IN);
+            result.put("sort_merge_fan_in", fanIn);
+            result.put("sort_merge_fan_in_hard_cap", ExternalSortSupport.MAX_MERGE_FAN_IN);
+            result.put("sort_merge_cursor_bytes_estimate", cursorBytes);
+            result.put("sort_merge_estimated_memory_bytes", cursorBytes * Math.min(fanIn, Math.max(1, runFiles.size())));
+            result.put("sort_merge_peak_open_files", mergeStats.peakOpenFiles());
+            result.put("sort_merge_rewritten_runs", mergeStats.rewrittenRuns());
+            result.put("sort_max_file_descriptors", maxDescriptors);
             result.put("sort_merge_passes", mergeStats.intermediatePasses());
             result.put("sort_intermediate_files", mergeStats.intermediateFiles());
             result.put("sort_intermediate_merge_ms", mergeStats.intermediateMergeMs());
@@ -1625,11 +1652,13 @@ public final class Main {
             result.put("sort_runs", runFiles.size());
             result.put("sort_run_generation_ms", runGenerationMs);
             result.put("sort_merge_ms", mergeMs);
+            completed = true;
             return result;
-        } catch (IOException | RuntimeException e) {
-            if (output != null) try { Files.deleteIfExists(output); } catch (IOException ignored) { }
-            throw e;
         } finally {
+            // Also runs for Errors such as OutOfMemoryError; never leave a partial CSV advertised as output.
+            if (!completed && output != null) {
+                try { Files.deleteIfExists(output); } catch (IOException ignored) { }
+            }
             for (Path run : runFiles) try { Files.deleteIfExists(run); } catch (IOException ignored) { }
             try (var paths = Files.walk(tempDir)) {
                 paths.sorted(Comparator.reverseOrder()).forEach(path -> {
@@ -1703,16 +1732,19 @@ public final class Main {
     private static Path writeSortRun(Path tempDir, List<String> headers, List<String[]> rows,
                                      int columnIndex, String sortType, String order) throws IOException {
         rows.sort((left, right) -> compareSortValues(left[columnIndex], right[columnIndex], sortType, order));
-        Path run = Files.createTempFile(tempDir, "run-", ".csv");
-        try (Writer writer = Files.newBufferedWriter(run, StandardCharsets.UTF_8);
-             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-            printer.printRecord(headers);
-            for (String[] row : rows) { checkCancellation(); printer.printRecord((Object[]) row); }
+        Path run = Files.createTempFile(tempDir, "run-", ".run");
+        try (ExternalSortSupport.RowSink sink = ExternalSortSupport.createBinaryRun(run)) {
+            for (String[] row : rows) { checkCancellation(); sink.write(row); }
         } catch (IOException | RuntimeException e) {
             Files.deleteIfExists(run);
             throw e;
         }
         return run;
+    }
+
+    private static long maxFileDescriptors() {
+        return ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.UnixOperatingSystemMXBean unix
+            ? unix.getMaxFileDescriptorCount() : -1L;
     }
 
     private static double parseFiniteSortNumber(String raw) {
@@ -1731,39 +1763,6 @@ public final class Main {
             ? Double.compare(parseFiniteSortNumber(left), parseFiniteSortNumber(right))
             : String.CASE_INSENSITIVE_ORDER.compare(left, right);
         return "desc".equals(order) ? -compared : compared;
-    }
-
-    private static final class SortRunCursor implements ExternalSortSupport.RowSource {
-        final int runIndex;
-        final CSVParser parser;
-        final Iterator<CSVRecord> records;
-        final int columnCount;
-        String[] row;
-
-        SortRunCursor(int runIndex, Path file, int columnCount) throws IOException {
-            this.runIndex = runIndex;
-            this.columnCount = columnCount;
-            Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
-            try {
-                this.parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader);
-                this.records = parser.iterator();
-                advance();
-            } catch (RuntimeException | IOException e) {
-                try { reader.close(); } catch (IOException ignored) { }
-                throw e;
-            }
-        }
-
-        @Override public void advance() {
-            if (!records.hasNext()) { row = null; return; }
-            CSVRecord record = records.next();
-            row = new String[columnCount];
-            for (int i = 0; i < columnCount; i++) row[i] = i < record.size() ? record.get(i) : "";
-        }
-
-        @Override public String[] current() { return row; }
-
-        @Override public void close() throws IOException { parser.close(); }
     }
 
     private static final class CsvRunSink implements ExternalSortSupport.RowSink {

@@ -214,10 +214,10 @@ class ExternalSortDatasetTest {
         }
     }
 
-    private static final int WIDE_COLUMNS = 100;
+    private static final int WIDE_COLUMNS = 252;
     private static final int WIDE_ROWS = 4400;
 
-    /** Over 20MiB so the in-memory path is skipped; 100 columns so a 1MiB chunk budget holds few rows. */
+    /** Over 20MiB so the in-memory path is skipped; 252 columns so a 1MiB chunk budget holds only ~14 rows (more runs than the hard fan-in cap). */
     private static Path writeWideCsv(String prefix) throws Exception {
         Files.createDirectories(Path.of("data/input"));
         Files.createDirectories(Path.of("data/output"));
@@ -266,14 +266,17 @@ class ExternalSortDatasetTest {
     }
 
     @Test
-    void moreThanSixtyFourRunsAreMergedInMultiplePassesAndStayStable() throws Exception {
+    void moreRunsThanTheFanInAreMergedWithIntermediateFilesAndStayStable() throws Exception {
         Path input = writeWideCsv("external-sort-multipass-");
         Path output = null;
         try {
             ObjectNode result = invokeSort(input, "score", "numeric", "desc", 1024L * 1024);
             assertEquals("external_merge_sort", result.path("sort_algorithm").asText());
-            assertTrue(result.path("sort_runs").asInt() > 64, "fixture must create more runs than the fan-in");
-            assertEquals(64, result.path("sort_merge_fan_in").asInt());
+            int fanIn = result.path("sort_merge_fan_in").asInt();
+            assertTrue(fanIn >= 2 && fanIn <= ExternalSortSupport.MAX_MERGE_FAN_IN, "fan-in was " + fanIn);
+            assertTrue(result.path("sort_runs").asInt() > fanIn, "fixture must create more runs than the fan-in");
+            assertTrue(result.path("sort_merge_peak_open_files").asInt() <= fanIn + 1);
+            assertTrue(result.path("sort_merge_rewritten_runs").asInt() >= 2);
             assertTrue(result.path("sort_merge_passes").asInt() >= 1);
             assertTrue(result.path("sort_intermediate_files").asInt() >= 1);
             assertTrue(result.path("sort_intermediate_merge_ms").asLong(-1) >= 0);
