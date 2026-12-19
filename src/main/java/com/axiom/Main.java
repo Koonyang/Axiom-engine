@@ -333,6 +333,7 @@ public final class Main {
             result.put("sort_correct", sortedRows == rows && sortOrderCorrect);
             result.put("sort_algorithm", sorted.path("sort_algorithm").asText());
             result.put("sort_runs", sorted.path("sort_runs").asInt());
+            result.put("sort_chunk_rows", sorted.path("sort_chunk_rows").asInt());
             rememberOutput(generatedOutputs, sorted);
 
             boolean pipelineEligible = rows * (4L + wideColumns) <= 5_000_000L;
@@ -1195,6 +1196,7 @@ public final class Main {
 
 
     private static final int SORT_CHUNK_ROWS = 5000;
+    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES = 8L * 1024 * 1024;
 
 
     private static ObjectNode pipelineSchema() {
@@ -1480,18 +1482,26 @@ public final class Main {
                 columnIndex = headers.indexOf(column);
                 if (columnIndex < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
                 List<String[]> chunk = new ArrayList<>(SORT_CHUNK_ROWS);
+                long chunkEstimatedMemoryBytes = 0;
+                int maxChunkRowsUsed = 0;
                 for (CSVRecord record : parser) {
                     checkCancellation();
                     String[] row = new String[headers.size()];
                     for (int i = 0; i < headers.size(); i++) row[i] = i < record.size() ? record.get(i) : "";
                     if ("numeric".equals(sortType)) parseFiniteSortNumber(row[columnIndex]);
                     chunk.add(row);
-                    if (chunk.size() >= SORT_CHUNK_ROWS) {
+                    chunkEstimatedMemoryBytes += estimateSortRowMemory(row);
+                    if (chunk.size() >= SORT_CHUNK_ROWS || chunkEstimatedMemoryBytes >= SORT_CHUNK_MEMORY_BUDGET_BYTES) {
+                        maxChunkRowsUsed = Math.max(maxChunkRowsUsed, chunk.size());
                         runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
                         chunk = new ArrayList<>(SORT_CHUNK_ROWS);
+                        chunkEstimatedMemoryBytes = 0;
                     }
                 }
-                if (!chunk.isEmpty()) runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
+                if (!chunk.isEmpty()) {
+                    maxChunkRowsUsed = Math.max(maxChunkRowsUsed, chunk.size());
+                    runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
+                }
             }
 
             output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
@@ -1528,7 +1538,8 @@ public final class Main {
             result.put("sort_type", sortType);
             result.put("order", order);
             result.put("sort_algorithm", "external_merge_sort");
-            result.put("sort_chunk_rows", SORT_CHUNK_ROWS);
+            result.put("sort_chunk_rows", maxChunkRowsUsed);
+            result.put("sort_chunk_memory_budget_bytes", SORT_CHUNK_MEMORY_BUDGET_BYTES);
             result.put("sort_runs", runFiles.size());
             return result;
         } catch (IOException | RuntimeException e) {
@@ -1563,8 +1574,7 @@ public final class Main {
                 String[] row = new String[headers.size()];
                 for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
                 if ("numeric".equals(sortType)) parseFiniteSortNumber(row[index]);
-                long rowEstimate = 64L + (long) row.length * 48L;
-                for (String value : row) rowEstimate += 2L * value.length();
+                long rowEstimate = estimateSortRowMemory(row);
                 estimatedMemoryBytes += rowEstimate;
                 if (rows.size() >= 250_000 || (long) rows.size() * headers.size() >= 5_000_000
                     || estimatedMemoryBytes > memoryBudgetBytes) return null;
@@ -1597,6 +1607,12 @@ public final class Main {
         result.put("sort_memory_budget_bytes", memoryBudgetBytes);
         result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
         return result;
+    }
+
+    private static long estimateSortRowMemory(String[] row) {
+        long estimate = 64L + (long) row.length * 48L;
+        for (String value : row) estimate += 2L * value.length();
+        return estimate;
     }
 
     private static Path writeSortRun(Path tempDir, List<String> headers, List<String[]> rows,
