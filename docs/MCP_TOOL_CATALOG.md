@@ -16,7 +16,7 @@ This page records the 19 tools exposed by the deployed Axiom Engine MCP server.
 | `read_dataset_chunk` | Read a bounded page of rows from an input or output CSV. |
 | `transform_file` | Select, drop, and rename CSV columns into a new output file. |
 | `add_column_dataset` | Add a derived numeric column using a constant arithmetic operation. |
-| `benchmark_dataset` | Generate server-side synthetic CSV data and benchmark processing operations. |
+| `benchmark_dataset` | Generate 5/20/25 MiB server-side CSVs, optionally up to 256 columns, and report timings plus JVM heap metrics. |
 | `submit_batch` | Submit a supported operation for asynchronous background execution. |
 | `get_task_status` | Check the status of an asynchronous task. |
 | `get_task_result` | Retrieve an asynchronous task result; repeatable until acknowledged or expired. |
@@ -110,4 +110,4 @@ Runs a combined CSV workflow with one source read and one final output write. Su
 
 ## Adaptive sorting
 
-`sort_dataset` sorts inputs up to 20 MiB in memory and uses external merge sort above that threshold. The in-memory path is additionally bounded to 250,000 rows and 5,000,000 cells; larger inputs fall back to external merge sort. Both paths preserve source order for equal sort keys.
+`sort_dataset` attempts in-memory sorting only for files up to 20 MiB, subject to a dynamic memory budget capped at 25% of JVM max heap, a reserved heap safety margin, 250,000 rows, and 5,000,000 cells. Only one in-memory sort may run at a time. If any guard is exceeded, it falls back to external merge sort. Both paths preserve source order for equal sort keys. `benchmark_dataset` accepts 5, 20, or 25 MiB and an optional `wide_columns` value from 0 to 252 (256 columns total). It reports JVM max heap, current heap samples, and process-wide heap peak high-water metrics; peak values are not per-operation maxima.
