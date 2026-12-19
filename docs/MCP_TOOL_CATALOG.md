@@ -110,4 +110,4 @@ Runs a combined CSV workflow with one source read and one final output write. Su
 
 ## Adaptive sorting
 
-`sort_dataset` sorts inputs up to 12 MiB in memory and uses external merge sort above that threshold. Both paths preserve source order for equal sort keys.
+`sort_dataset` sorts inputs up to 20 MiB in memory and uses external merge sort above that threshold. The in-memory path is additionally bounded to 250,000 rows and 5,000,000 cells; larger inputs fall back to external merge sort. Both paths preserve source order for equal sort keys.
