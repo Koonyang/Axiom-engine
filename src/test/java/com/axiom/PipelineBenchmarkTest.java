@@ -13,17 +13,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class PipelineBenchmarkTest {
     private static final ObjectMapper JSON = new ObjectMapper();
+
     @Test
     void twentyFiveMiBAndWideColumnBenchmarksVerifyExternalSortFallback() throws Exception {
         Method method = Main.class.getDeclaredMethod("benchmarkDataset", JsonNode.class);
         method.setAccessible(true);
+        ArrayNode results = JSON.createArrayNode();
 
         ObjectNode twentyFive = (ObjectNode) method.invoke(null,
             JSON.createObjectNode().put("size_mib", 25));
         assertTrue(twentyFive.path("all_checks_passed").asBoolean(),
             "25 MiB benchmark failed: " + twentyFive.toPrettyString());
-        assertTrue(twentyFive.path("sort_algorithm").asText().equals("external_merge_sort"),
+        assertEquals("external_merge_sort", twentyFive.path("sort_algorithm").asText(),
             "25 MiB input must use external merge sort");
+        assertHeapSamplingMetrics(twentyFive);
+        results.add(twentyFive);
 
         ObjectNode wide = (ObjectNode) method.invoke(null,
             JSON.createObjectNode().put("size_mib", 20).put("wide_columns", 252));
@@ -36,9 +40,10 @@ class PipelineBenchmarkTest {
             "wide CSVs must use smaller memory-bounded external sort chunks");
         assertTrue(wide.path("jvm_max_heap_bytes").asLong() > 0);
         assertTrue(wide.path("jvm_heap_pool_peak_sum_bytes").asLong() > 0);
-        assertTrue(wide.path("jvm_sampled_peak_heap_used_bytes").asLong() > 0);
-        assertTrue(wide.path("jvm_sampled_peak_heap_delta_bytes").asLong() >= 0);
-        assertEquals(5, wide.path("heap_sampling_interval_ms").asInt());
+        assertHeapSamplingMetrics(wide);
+        results.add(wide);
+
+        writeBenchmarkReport(results, "EXTERNAL_SORT_BENCHMARK_RESULTS");
     }
 
     @Test
@@ -51,18 +56,30 @@ class PipelineBenchmarkTest {
             assertTrue(result.path("all_checks_passed").asBoolean(), "Benchmark " + size + " MiB failed: " + result.toPrettyString());
             assertTrue(result.path("sort_memory_budget_bytes").asLong() >= 0, result.toPrettyString());
             assertTrue(result.path("sort_chunk_memory_budget_bytes").asLong() > 0, result.toPrettyString());
-            assertTrue(result.path("jvm_sampled_peak_heap_used_bytes").asLong() > 0, result.toPrettyString());
-            assertTrue(result.path("heap_sampling_interval_ms").asInt() == 5, result.toPrettyString());
+            assertHeapSamplingMetrics(result);
             if ("in_memory_sort".equals(result.path("sort_algorithm").asText())) {
                 assertTrue(result.path("sort_estimated_memory_bytes").asLong() > 0, result.toPrettyString());
                 assertTrue(result.path("sort_estimated_memory_bytes").asLong() <= result.path("sort_memory_budget_bytes").asLong(), result.toPrettyString());
             }
             results.add(result);
         }
-        Path report = Path.of("build", "benchmark-results.json");
+        writeBenchmarkReport(results, "PIPELINE_BENCHMARK_RESULTS");
+    }
+
+    private static void assertHeapSamplingMetrics(JsonNode result) {
+        assertTrue(result.path("jvm_sampled_peak_heap_used_bytes").asLong() > 0,
+            "sampled peak heap missing: " + result.toPrettyString());
+        assertTrue(result.path("jvm_sampled_peak_heap_delta_bytes").asLong() >= 0,
+            "sampled peak heap delta invalid: " + result.toPrettyString());
+        assertEquals(5, result.path("heap_sampling_interval_ms").asInt(),
+            "unexpected heap sampling interval: " + result.toPrettyString());
+    }
+
+    private static void writeBenchmarkReport(ArrayNode results, String label) throws Exception {
+        Path report = Path.of("build", label.toLowerCase().replace('_', '-') + ".json");
         Files.createDirectories(report.getParent());
         String reportJson = JSON.writerWithDefaultPrettyPrinter().writeValueAsString(results);
         Files.writeString(report, reportJson);
-        System.out.println("PIPELINE_BENCHMARK_RESULTS=" + reportJson);
+        System.out.println(label + "=" + reportJson);
     }
 }
