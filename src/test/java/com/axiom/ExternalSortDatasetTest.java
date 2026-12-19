@@ -38,6 +38,10 @@ class ExternalSortDatasetTest {
             assertEquals(10025, result.path("rows_sorted").asInt());
             assertEquals("external_merge_sort", result.path("sort_algorithm").asText());
             assertTrue(result.path("sort_runs").asInt() >= 3);
+            assertTrue(result.path("sort_chunk_rows").asInt() > 0);
+            assertTrue(result.path("sort_chunk_rows").asInt() <= 5000);
+            assertTrue(result.path("sort_chunk_memory_budget_bytes").asLong() > 0);
+            assertTrue(result.path("sort_memory_budget_bytes").asLong() > 0);
             output = Path.of(result.path("output_file").asText());
 
             int previousScore = Integer.MAX_VALUE;
@@ -104,6 +108,8 @@ class ExternalSortDatasetTest {
             ObjectNode result = invokeSort(input, "score", "numeric", "asc");
             assertEquals("in_memory_sort", result.path("sort_algorithm").asText());
             assertEquals(0, result.path("sort_runs").asInt());
+            assertTrue(result.path("sort_estimated_memory_bytes").asLong() > 0);
+            assertTrue(result.path("sort_estimated_memory_bytes").asLong() <= result.path("sort_memory_budget_bytes").asLong());
             output = Path.of(result.path("output_file").asText());
             List<String> ids = new ArrayList<>();
             try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
