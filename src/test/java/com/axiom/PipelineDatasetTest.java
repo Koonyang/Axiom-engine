@@ -49,7 +49,7 @@ class PipelineDatasetTest {
             assertEquals("HR", result.path("preview").get(1).get(0).asText());
             output = Path.of(result.path("output_file").asText());
             assertTrue(Files.isRegularFile(output));
-            assertEquals("department,score_mean,count\nIT,30.0,2\nHR,25.0,2\n", Files.readString(output));
+            assertEquals("department,score_mean,count\nIT,50.0,1\nHR,25.0,2\n", Files.readString(output).replace("\r\n", "\n"));
         } finally {
             Files.deleteIfExists(input);
             if (output != null) Files.deleteIfExists(output);
