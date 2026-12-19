@@ -1334,7 +1334,7 @@ public final class Main {
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
 
         // Keep small CSVs entirely in memory; retain external merge sort for larger inputs.
-        if (Files.size(input) <= 12L * 1024 * 1024) {
+        if (Files.size(input) <= 20L * 1024 * 1024) {
             ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order);
             if (inMemory != null) return inMemory;
         }
@@ -1438,7 +1438,7 @@ public final class Main {
                 for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
                 if ("numeric".equals(sortType)) parseFiniteSortNumber(row[index]);
                 rows.add(row);
-                if (rows.size() > 150_000 || (long) rows.size() * headers.size() > 2_000_000) return null;
+                if (rows.size() > 250_000 || (long) rows.size() * headers.size() > 5_000_000) return null;
             }
         }
         int index = headers.indexOf(column);
