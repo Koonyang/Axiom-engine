@@ -8,6 +8,9 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import java.io.*;
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryPoolMXBean;
+import java.lang.management.MemoryType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -20,6 +23,7 @@ public final class Main {
     private static final long TASK_RESULT_TTL_MS = TimeUnit.MINUTES.toMillis(30);
     private static final long MAX_CSV_BYTES = 25L * 1024 * 1024;
     private static final int MAX_CSV_COLUMNS = 256;
+    private static final Semaphore IN_MEMORY_SORT_PERMIT = new Semaphore(1);
     private static final ThreadPoolExecutor JOBS = new ThreadPoolExecutor(
         2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(32),
         task -> {
@@ -54,7 +58,7 @@ public final class Main {
         addTool(tools, "import_dataset_from_url", "공개 GitHub Raw URL에서 CSV를 서버로 직접 가져오기 (최대 25 MiB)", schema("file", "string", "url", "string"));
         addTool(tools, "delete_dataset", "서버 입력 폴더의 CSV 파일 삭제", schema("file", "string"));
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
-        addTool(tools, "benchmark_dataset", "서버 내부에서 합성 CSV를 생성해 실제 CSV 처리 성능과 정확성을 검증 (5 또는 20 MiB)", schema("size_mib", "integer"));
+        addTool(tools, "benchmark_dataset", "서버 내부 합성 CSV 성능·정확성 검증 (5/20/25 MiB, wide_columns로 최대 256열)", benchmarkSchema());
         addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다.", groupSchema());
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
@@ -87,6 +91,19 @@ public final class Main {
         for (int i = 0; i < pairs.length; i += 2) props.putObject(pairs[i]).put("type", pairs[i + 1]);
         ArrayNode req = s.putArray("required");
         for (int i = 0; i < pairs.length; i += 2) req.add(pairs[i]);
+        s.put("additionalProperties", false);
+        return s;
+    }
+
+    private static ObjectNode benchmarkSchema() {
+        ObjectNode s = JSON.createObjectNode();
+        s.put("type", "object");
+        ObjectNode p = s.putObject("properties");
+        p.putObject("size_mib").put("type", "integer")
+            .set("enum", JSON.valueToTree(List.of(5, 20, 25)));
+        p.putObject("wide_columns").put("type", "integer").put("minimum", 0).put("maximum", 252)
+            .put("description", "추가 열 수. 기본 0, 최대 252 (기본 4열 포함 총 256열).");
+        s.putArray("required").add("size_mib");
         s.put("additionalProperties", false);
         return s;
     }
@@ -211,9 +228,16 @@ public final class Main {
 
     private static ObjectNode benchmarkDataset(JsonNode a) throws IOException {
         int sizeMiB = a.path("size_mib").asInt(0);
-        if (sizeMiB != 5 && sizeMiB != 20) {
-            throw new IllegalArgumentException("size_mib는 5 또는 20만 지원합니다.");
+        int wideColumns = a.path("wide_columns").asInt(0);
+        if (sizeMiB != 5 && sizeMiB != 20 && sizeMiB != 25) {
+            throw new IllegalArgumentException("size_mib는 5, 20 또는 25만 지원합니다.");
         }
+        if (wideColumns < 0 || wideColumns > 252) {
+            throw new IllegalArgumentException("wide_columns는 0~252 범위여야 합니다.");
+        }
+        long benchmarkHeapBefore = usedHeap();
+        long benchmarkPeakBefore = heapPoolPeakSum();
+        long benchmarkMaxHeap = Runtime.getRuntime().maxMemory();
         Files.createDirectories(INPUT);
         Files.createDirectories(OUTPUT);
         Path input = Files.createTempFile(INPUT, "axiom-benchmark-", ".csv");
@@ -224,14 +248,19 @@ public final class Main {
         long expectedFiltered = 0;
         try {
             try (BufferedWriter writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
-                String header = "id,department,score,payload\n";
+                StringBuilder headerBuilder = new StringBuilder("id,department,score,payload");
+                for (int c = 0; c < wideColumns; c++) headerBuilder.append(",extra_").append(c);
+                String header = headerBuilder.append('\n').toString();
                 writer.write(header);
                 bytes += header.getBytes(StandardCharsets.UTF_8).length;
                 String payload = "x".repeat(96);
                 while (true) {
                     long id = rows + 1;
                     int score = (int) (rows % 10000);
-                    String row = id + ",D" + (rows % 10) + "," + score + "," + payload + "\n";
+                    StringBuilder rowBuilder = new StringBuilder()
+                        .append(id).append(",D").append(rows % 10).append(",").append(score).append(",").append(payload);
+                    for (int c = 0; c < wideColumns; c++) rowBuilder.append(",x");
+                    String row = rowBuilder.append('\n').toString();
                     long rowBytes = row.getBytes(StandardCharsets.UTF_8).length;
                     if (bytes + rowBytes > targetBytes) break;
                     writer.write(row);
@@ -244,7 +273,11 @@ public final class Main {
             ArrayNode measurements = JSON.createArrayNode();
             ObjectNode result = JSON.createObjectNode();
             result.put("size_mib_requested", sizeMiB);
+            result.put("wide_columns", wideColumns);
+            result.put("total_columns", 4 + wideColumns);
             result.put("input_bytes", Files.size(input));
+            result.put("jvm_max_heap_bytes", benchmarkMaxHeap);
+            result.put("sort_in_memory_budget_bytes", inMemorySortBudgetBytes());
             result.put("input_rows", rows);
             result.put("expected_filtered_rows", expectedFiltered);
             result.put("expected_group_count", 10);
@@ -300,8 +333,11 @@ public final class Main {
             result.put("sort_correct", sortedRows == rows && sortOrderCorrect);
             result.put("sort_algorithm", sorted.path("sort_algorithm").asText());
             result.put("sort_runs", sorted.path("sort_runs").asInt());
+            result.put("sort_chunk_rows", sorted.path("sort_chunk_rows").asInt());
             rememberOutput(generatedOutputs, sorted);
 
+            boolean pipelineEligible = rows * (4L + wideColumns) <= 5_000_000L;
+            if (pipelineEligible) {
             ObjectNode pipelineArgs = JSON.createObjectNode().put("file", filename);
             pipelineArgs.putArray("filters").addObject()
                 .put("column", "score").put("operator", "gte").put("value", "5000");
@@ -322,6 +358,10 @@ public final class Main {
             result.put("pipeline_sort_correct", pipelineSorted);
             result.put("pipeline_correct", pipelineRows == 10 && pipelineSorted);
             rememberOutput(generatedOutputs, pipelined);
+            } else {
+                result.put("pipeline_skipped", true);
+                result.put("pipeline_skip_reason", "입력 셀 수가 pipeline_dataset의 5,000,000셀 제한을 초과함");
+            }
 
             ObjectNode readArgs = JSON.createObjectNode().put("file", filename).put("offset", 0).put("limit", 10);
             beforeHeap = usedHeap();
@@ -334,10 +374,14 @@ public final class Main {
                 && result.path("filter_correct").asBoolean()
                 && result.path("group_count_correct").asBoolean()
                 && result.path("sort_correct").asBoolean()
-                && result.path("pipeline_correct").asBoolean()
+                && (!pipelineEligible || result.path("pipeline_correct").asBoolean())
                 && result.path("read_first_10_correct").asBoolean();
             result.put("all_checks_passed", allCorrect);
-            result.put("heap_note", "heap_used_delta_bytes는 각 작업 직전/직후 샘플 차이이며 순간 최대 메모리 사용량이 아닙니다.");
+            result.put("jvm_heap_used_before_bytes", benchmarkHeapBefore);
+            result.put("jvm_heap_used_after_bytes", usedHeap());
+            result.put("jvm_heap_pool_peak_sum_bytes", heapPoolPeakSum());
+            result.put("jvm_heap_pool_peak_sum_delta_bytes", Math.max(0L, heapPoolPeakSum() - benchmarkPeakBefore));
+            result.put("heap_note", "heap_used_delta_bytes는 작업 직전/직후 샘플 차이. jvm_heap_pool_peak_sum_bytes는 각 JVM 힙 메모리 풀의 peak high-water mark 합계이며 동시에 관측된 프로세스 전체 최대치나 작업별 순간 최대치는 아닙니다.");
             return result;
         } finally {
             for (Path output : generatedOutputs) {
@@ -368,6 +412,29 @@ public final class Main {
     private static long usedHeap() {
         Runtime runtime = Runtime.getRuntime();
         return runtime.totalMemory() - runtime.freeMemory();
+    }
+
+    private static long heapPoolPeakSum() {
+        long peak = 0;
+        for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
+            if (pool.getType() == MemoryType.HEAP && pool.getPeakUsage() != null) {
+                peak += Math.max(0L, pool.getPeakUsage().getUsed());
+            }
+        }
+        return peak;
+    }
+
+    static long inMemorySortBudgetBytes() {
+        Runtime runtime = Runtime.getRuntime();
+        return calculateInMemorySortBudgetBytes(runtime.maxMemory(), usedHeap());
+    }
+
+    static long calculateInMemorySortBudgetBytes(long maxHeap, long usedHeapBytes) {
+        if (maxHeap <= 0 || usedHeapBytes < 0) return 0;
+        long available = Math.max(0L, maxHeap - Math.min(maxHeap, usedHeapBytes));
+        long reserve = Math.max(32L * 1024 * 1024, maxHeap / 3);
+        long safeAvailable = Math.max(0L, available - reserve);
+        return Math.min(maxHeap / 4, safeAvailable);
     }
 
     private static void addMeasurement(ArrayNode measurements, String name, long started,
@@ -1129,6 +1196,7 @@ public final class Main {
 
 
     private static final int SORT_CHUNK_ROWS = 5000;
+    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES = 8L * 1024 * 1024;
 
 
     private static ObjectNode pipelineSchema() {
@@ -1385,9 +1453,16 @@ public final class Main {
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
 
         // Keep small CSVs entirely in memory; retain external merge sort for larger inputs.
-        if (Files.size(input) <= 20L * 1024 * 1024) {
-            ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order);
-            if (inMemory != null) return inMemory;
+        if (Files.size(input) <= 20L * 1024 * 1024 && IN_MEMORY_SORT_PERMIT.tryAcquire()) {
+            try {
+                long inMemoryBudget = inMemorySortBudgetBytes();
+                if (inMemoryBudget > 0) {
+                    ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order, inMemoryBudget);
+                    if (inMemory != null) return inMemory;
+                }
+            } finally {
+                IN_MEMORY_SORT_PERMIT.release();
+            }
         }
 
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
@@ -1398,6 +1473,7 @@ public final class Main {
         Path output = null;
         List<String> headers;
         int columnIndex;
+        int maxChunkRowsUsed = 0;
         long rowsSorted = 0;
         try {
             try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
@@ -1407,18 +1483,25 @@ public final class Main {
                 columnIndex = headers.indexOf(column);
                 if (columnIndex < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
                 List<String[]> chunk = new ArrayList<>(SORT_CHUNK_ROWS);
+                long chunkEstimatedMemoryBytes = 0;
                 for (CSVRecord record : parser) {
                     checkCancellation();
                     String[] row = new String[headers.size()];
                     for (int i = 0; i < headers.size(); i++) row[i] = i < record.size() ? record.get(i) : "";
                     if ("numeric".equals(sortType)) parseFiniteSortNumber(row[columnIndex]);
                     chunk.add(row);
-                    if (chunk.size() >= SORT_CHUNK_ROWS) {
+                    chunkEstimatedMemoryBytes += estimateSortRowMemory(row);
+                    if (chunk.size() >= SORT_CHUNK_ROWS || chunkEstimatedMemoryBytes >= SORT_CHUNK_MEMORY_BUDGET_BYTES) {
+                        maxChunkRowsUsed = Math.max(maxChunkRowsUsed, chunk.size());
                         runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
                         chunk = new ArrayList<>(SORT_CHUNK_ROWS);
+                        chunkEstimatedMemoryBytes = 0;
                     }
                 }
-                if (!chunk.isEmpty()) runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
+                if (!chunk.isEmpty()) {
+                    maxChunkRowsUsed = Math.max(maxChunkRowsUsed, chunk.size());
+                    runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
+                }
             }
 
             output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
@@ -1455,7 +1538,8 @@ public final class Main {
             result.put("sort_type", sortType);
             result.put("order", order);
             result.put("sort_algorithm", "external_merge_sort");
-            result.put("sort_chunk_rows", SORT_CHUNK_ROWS);
+            result.put("sort_chunk_rows", maxChunkRowsUsed);
+            result.put("sort_chunk_memory_budget_bytes", SORT_CHUNK_MEMORY_BUDGET_BYTES);
             result.put("sort_runs", runFiles.size());
             return result;
         } catch (IOException | RuntimeException e) {
@@ -1473,10 +1557,12 @@ public final class Main {
     }
 
 
-    private static ObjectNode sortDatasetInMemory(Path input, String column, String sortType, String order) throws IOException {
+    private static ObjectNode sortDatasetInMemory(Path input, String column, String sortType, String order,
+                                                   long memoryBudgetBytes) throws IOException {
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         List<String> headers;
         List<String[]> rows = new ArrayList<>();
+        long estimatedMemoryBytes = 0;
         try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
              CSVParser parser = format.parse(reader)) {
             headers = parser.getHeaderNames();
@@ -1488,8 +1574,11 @@ public final class Main {
                 String[] row = new String[headers.size()];
                 for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
                 if ("numeric".equals(sortType)) parseFiniteSortNumber(row[index]);
+                long rowEstimate = estimateSortRowMemory(row);
+                estimatedMemoryBytes += rowEstimate;
+                if (rows.size() >= 250_000 || (long) rows.size() * headers.size() >= 5_000_000
+                    || estimatedMemoryBytes > memoryBudgetBytes) return null;
                 rows.add(row);
-                if (rows.size() > 250_000 || (long) rows.size() * headers.size() > 5_000_000) return null;
             }
         }
         int index = headers.indexOf(column);
@@ -1514,7 +1603,16 @@ public final class Main {
         result.put("order", order);
         result.put("sort_algorithm", "in_memory_sort");
         result.put("sort_runs", 0);
+        result.put("sort_estimated_memory_bytes", estimatedMemoryBytes);
+        result.put("sort_memory_budget_bytes", memoryBudgetBytes);
+        result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
         return result;
+    }
+
+    private static long estimateSortRowMemory(String[] row) {
+        long estimate = 64L + (long) row.length * 48L;
+        for (String value : row) estimate += 2L * value.length();
+        return estimate;
     }
 
     private static Path writeSortRun(Path tempDir, List<String> headers, List<String[]> rows,

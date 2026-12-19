@@ -118,6 +118,18 @@ class ExternalSortDatasetTest {
     }
 
     @Test
+    void inMemorySortBudgetReservesHeapAndNeverExceedsQuarterOfMaxHeap() {
+        long mib = 1024L * 1024L;
+        assertEquals(32L * mib, Main.calculateInMemorySortBudgetBytes(128L * mib, 0));
+        assertEquals(0L, Main.calculateInMemorySortBudgetBytes(128L * mib, 100L * mib));
+        assertEquals(0L, Main.calculateInMemorySortBudgetBytes(0, 0));
+        assertEquals(0L, Main.calculateInMemorySortBudgetBytes(128L * mib, -1));
+        long budget = Main.calculateInMemorySortBudgetBytes(512L * mib, 100L * mib);
+        assertTrue(budget > 0);
+        assertTrue(budget <= 128L * mib);
+    }
+
+    @Test
     void numericSortRejectsNonNumericValuesAndCleansTemporaryFiles() throws Exception {
         Files.createDirectories(Path.of("data/input"));
         Files.createDirectories(Path.of("data/output"));
