@@ -764,9 +764,10 @@ public final class Main {
     private static boolean mayBeDouble(String value) {
         if (value == null || value.isEmpty()) return false;
         char first = value.charAt(0);
-        if (first == 'N' || first == 'I') return true; // NaN / Infinity (later excluded as non-finite)
         int i = (first == '+' || first == '-') ? 1 : 0;
         if (i == value.length()) return false;
+        String unsigned = value.substring(i);
+        if ("NaN".equals(unsigned) || "Infinity".equals(unsigned)) return true;
         // Preserve Java's hexadecimal floating-point syntax; it is uncommon,
         // so defer its validation to Double.parseDouble.
         if (i + 1 < value.length() && value.charAt(i) == '0'
