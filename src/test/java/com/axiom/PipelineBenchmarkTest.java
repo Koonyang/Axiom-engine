@@ -15,6 +15,30 @@ class PipelineBenchmarkTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
+    void benchmarkCanRetainSortedOutputForIndependentReadback() throws Exception {
+        Method method = Main.class.getDeclaredMethod("benchmarkDataset", JsonNode.class);
+        method.setAccessible(true);
+        ObjectNode result = (ObjectNode) method.invoke(null,
+            JSON.createObjectNode().put("size_mib", 5).put("retain_sort_output", true));
+        assertTrue(result.path("all_checks_passed").asBoolean(), result.toPrettyString());
+        assertTrue(result.path("sort_output_retained").asBoolean(), result.toPrettyString());
+        String outputFile = result.path("sort_output_file").asText();
+        assertTrue(outputFile.startsWith("data/output/"), outputFile);
+        Path output = Path.of(outputFile);
+        try {
+            assertTrue(Files.exists(output), "retained sort output missing: " + output);
+            ObjectNode readArgs = JSON.createObjectNode().put("file", outputFile)
+                .put("offset", 0).put("limit", 10);
+            Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+            read.setAccessible(true);
+            ObjectNode chunk = (ObjectNode) read.invoke(null, readArgs);
+            assertEquals(10, chunk.path("returned").asInt(), chunk.toPrettyString());
+        } finally {
+            Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
     void twentyFiveMiBAndWideColumnBenchmarksVerifyExternalSortFallback() throws Exception {
         Method method = Main.class.getDeclaredMethod("benchmarkDataset", JsonNode.class);
         method.setAccessible(true);
