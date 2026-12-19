@@ -71,14 +71,15 @@ final class ExternalSortSupport {
     /**
      * Fan-in for one merge: as many runs as the memory share allows (after the output side), but
      * never above the hard cap or a quarter of the descriptor limit split across the permits,
-     * and never below 2. Depends only on its arguments.
+     * and returns 0 when even the minimum two-input merge cannot fit. Depends only on its arguments.
      */
     static int maxFanIn(long memoryShareBytes, long cursorBytes, long maxFileDescriptors, int permits) {
         long memoryLimit = Math.max(0, memoryShareBytes - SINK_RESERVE_BYTES) / Math.max(1, cursorBytes);
         long descriptorLimit = maxFileDescriptors > 0
             ? (maxFileDescriptors / 4) / Math.max(1, permits) - 1
             : MAX_MERGE_FAN_IN;
-        return (int) Math.max(2, Math.min(MAX_MERGE_FAN_IN, Math.min(memoryLimit, descriptorLimit)));
+        long limit = Math.min(MAX_MERGE_FAN_IN, Math.min(memoryLimit, descriptorLimit));
+        return limit < 2 ? 0 : (int) limit;
     }
 
     /** Sink for intermediate runs: one marker byte per row, then length-prefixed UTF-8 cells. */
