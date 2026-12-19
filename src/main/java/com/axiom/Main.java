@@ -61,7 +61,7 @@ public final class Main {
         addTool(tools, "benchmark_dataset", "서버 내부 합성 CSV 성능·정확성 검증 (5/20/25 MiB, wide_columns로 최대 256열)", benchmarkSchema());
         addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다.", groupSchema());
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
-        addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
+        addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장. sort_chunk_memory_budget_bytes로 외부 정렬 청크 예산(1~32MiB)을 선택할 수 있습니다.", sortSchema());
         addTool(tools, "filter_dataset", "CSV 행 필터링. file 필수, conditions(최대 20개), condition_logic(and/or), include_preview, preview_limit, response_format(json/csv)를 지원합니다. 조건 value는 문자열입니다.", filterSchema());
         addTool(tools, "pipeline_dataset", "CSV를 메모리에 한 번 적재해 필터 → 그룹 집계 → 정렬을 한 번에 수행하고 최종 결과만 저장", pipelineSchema());
         addTool(tools, "transform_file", "CSV 열 선택·제거·이름 변경 후 새 파일 생성", transformSchema());
@@ -103,7 +103,23 @@ public final class Main {
             .set("enum", JSON.valueToTree(List.of(5, 20, 25)));
         p.putObject("wide_columns").put("type", "integer").put("minimum", 0).put("maximum", 252)
             .put("description", "추가 열 수. 기본 0, 최대 252 (기본 4열 포함 총 256열).");
+        p.putObject("sort_chunk_memory_budget_bytes").put("type", "integer").put("minimum", 1048576).put("maximum", 33554432)
+            .put("description", "외부 정렬 청크 메모리 예산(바이트). 기본 8MiB, 실험 범위 1~32MiB.");
         s.putArray("required").add("size_mib");
+        s.put("additionalProperties", false);
+        return s;
+    }
+
+    private static ObjectNode sortSchema() {
+        ObjectNode s = JSON.createObjectNode();
+        s.put("type", "object");
+        ObjectNode p = s.putObject("properties");
+        p.putObject("file").put("type", "string");
+        p.putObject("column").put("type", "string");
+        p.putObject("sort_type").put("type", "string").set("enum", JSON.valueToTree(List.of("text", "numeric")));
+        p.putObject("order").put("type", "string").set("enum", JSON.valueToTree(List.of("asc", "desc")));
+        p.putObject("sort_chunk_memory_budget_bytes").put("type", "integer").put("minimum", 1048576).put("maximum", 33554432);
+        s.putArray("required").add("file").add("column").add("sort_type").add("order");
         s.put("additionalProperties", false);
         return s;
     }
@@ -320,6 +336,8 @@ public final class Main {
 
             ObjectNode sortArgs = JSON.createObjectNode().put("file", filename)
                 .put("column", "score").put("sort_type", "numeric").put("order", "desc");
+            if (a.has("sort_chunk_memory_budget_bytes"))
+                sortArgs.put("sort_chunk_memory_budget_bytes", sortChunkMemoryBudgetBytes(a));
             beforeHeap = usedHeap();
             started = System.nanoTime();
             ObjectNode sorted = sortDataset(sortArgs);
@@ -1208,7 +1226,15 @@ public final class Main {
 
 
     private static final int SORT_CHUNK_ROWS = 5000;
-    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES = 8L * 1024 * 1024;
+    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES_DEFAULT = 8L * 1024 * 1024;
+    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES_MAX = 32L * 1024 * 1024;
+
+    private static long sortChunkMemoryBudgetBytes(JsonNode args) {
+        long requested = args.path("sort_chunk_memory_budget_bytes").asLong(SORT_CHUNK_MEMORY_BUDGET_BYTES_DEFAULT);
+        if (requested < 1024L * 1024 || requested > SORT_CHUNK_MEMORY_BUDGET_BYTES_MAX)
+            throw new IllegalArgumentException("sort_chunk_memory_budget_bytes는 1MiB~32MiB 범위여야 합니다.");
+        return requested;
+    }
 
 
     private static ObjectNode pipelineSchema() {
@@ -1459,6 +1485,7 @@ public final class Main {
         String column = requiredText(a, "column");
         String sortType = requiredText(a, "sort_type").toLowerCase(Locale.ROOT);
         String order = requiredText(a, "order").toLowerCase(Locale.ROOT);
+        long chunkMemoryBudgetBytes = sortChunkMemoryBudgetBytes(a);
         if (!Set.of("text", "numeric").contains(sortType))
             throw new IllegalArgumentException("sort_type은 text 또는 numeric이어야 합니다.");
         if (!Set.of("asc", "desc").contains(order))
@@ -1505,7 +1532,7 @@ public final class Main {
                     if ("numeric".equals(sortType)) parseFiniteSortNumber(row[columnIndex]);
                     chunk.add(row);
                     chunkEstimatedMemoryBytes += estimateSortRowMemory(row);
-                    if (chunk.size() >= SORT_CHUNK_ROWS || chunkEstimatedMemoryBytes >= SORT_CHUNK_MEMORY_BUDGET_BYTES) {
+                    if (chunk.size() >= SORT_CHUNK_ROWS || chunkEstimatedMemoryBytes >= chunkMemoryBudgetBytes) {
                         maxChunkRowsUsed = Math.max(maxChunkRowsUsed, chunk.size());
                         runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
                         chunk = new ArrayList<>(SORT_CHUNK_ROWS);
@@ -1556,7 +1583,7 @@ public final class Main {
             result.put("order", order);
             result.put("sort_algorithm", "external_merge_sort");
             result.put("sort_chunk_rows", maxChunkRowsUsed);
-            result.put("sort_chunk_memory_budget_bytes", SORT_CHUNK_MEMORY_BUDGET_BYTES);
+            result.put("sort_chunk_memory_budget_bytes", chunkMemoryBudgetBytes);
             result.put("sort_memory_budget_bytes", inMemoryBudget);
             result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
             result.put("sort_runs", runFiles.size());
@@ -1626,7 +1653,7 @@ public final class Main {
         result.put("sort_runs", 0);
         result.put("sort_estimated_memory_bytes", estimatedMemoryBytes);
         result.put("sort_memory_budget_bytes", memoryBudgetBytes);
-        result.put("sort_chunk_memory_budget_bytes", SORT_CHUNK_MEMORY_BUDGET_BYTES);
+        result.put("sort_chunk_memory_budget_bytes", SORT_CHUNK_MEMORY_BUDGET_BYTES_DEFAULT);
         result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
         return result;
     }
