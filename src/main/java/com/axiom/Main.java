@@ -755,6 +755,12 @@ public final class Main {
         return JSON.createObjectNode().put("success", true).put("deleted", file.getFileName().toString());
     }
 
+    private static boolean mayBeNumeric(String value) {
+        if (value == null || value.isEmpty()) return false;
+        char first = value.charAt(0);
+        return (first >= '0' && first <= '9') || first == '+' || first == '-' || first == '.';
+    }
+
     private static ObjectNode analyze(JsonNode a) throws IOException {
         Path f = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(f);
@@ -772,8 +778,10 @@ public final class Main {
                 checkCancellation();
                 rows++;
                 for (int i = 0; i < Math.min(record.size(), cols.size()); i++) {
+                    String raw = record.get(i).trim();
+                    if (!mayBeNumeric(raw)) continue;
                     try {
-                        double v = Double.parseDouble(record.get(i).trim());
+                        double v = Double.parseDouble(raw);
                         if (!Double.isFinite(v)) continue;
                         sum[i] += v;
                         min[i] = Math.min(min[i], v);
