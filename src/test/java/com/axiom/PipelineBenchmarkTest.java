@@ -13,6 +13,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PipelineBenchmarkTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     @Test
+    void twentyFiveMiBAndWideColumnBenchmarksVerifyExternalSortFallback() throws Exception {
+        Method method = Main.class.getDeclaredMethod("benchmarkDataset", JsonNode.class);
+        method.setAccessible(true);
+
+        ObjectNode twentyFive = (ObjectNode) method.invoke(null,
+            JSON.createObjectNode().put("size_mib", 25));
+        assertTrue(twentyFive.path("all_checks_passed").asBoolean(),
+            "25 MiB benchmark failed: " + twentyFive.toPrettyString());
+        assertTrue(twentyFive.path("sort_algorithm").asText().equals("external_merge_sort"),
+            "25 MiB input must use external merge sort");
+
+        ObjectNode wide = (ObjectNode) method.invoke(null,
+            JSON.createObjectNode().put("size_mib", 20).put("wide_columns", 252));
+        assertTrue(wide.path("all_checks_passed").asBoolean(),
+            "Wide benchmark failed: " + wide.toPrettyString());
+        assertEquals(256, wide.path("total_columns").asInt());
+        assertTrue(wide.path("pipeline_skipped").asBoolean());
+        assertEquals("external_merge_sort", wide.path("sort_algorithm").asText());
+        assertTrue(wide.path("jvm_max_heap_bytes").asLong() > 0);
+        assertTrue(wide.path("jvm_heap_peak_used_bytes").asLong() > 0);
+    }
+
+    @Test
     void fiveAndTwentyMiBBenchmarksVerifyPipelineAndCaptureTimings() throws Exception {
         Method method = Main.class.getDeclaredMethod("benchmarkDataset", JsonNode.class);
         method.setAccessible(true);
