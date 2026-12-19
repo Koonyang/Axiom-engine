@@ -831,9 +831,15 @@ public final class Main {
                         if (Double.isFinite(value)) {
                             NumericAccumulator metric = acc.metrics.computeIfAbsent(
                                 aggregation.outputName, ignored -> new NumericAccumulator());
+                            java.math.BigDecimal decimalValue = java.math.BigDecimal.valueOf(value);
                             metric.sum += value;
+                            metric.decimalSum = metric.decimalSum.add(decimalValue);
                             metric.min = Math.min(metric.min, value);
                             metric.max = Math.max(metric.max, value);
+                            metric.decimalMin = metric.decimalMin == null || decimalValue.compareTo(metric.decimalMin) < 0
+                                ? decimalValue : metric.decimalMin;
+                            metric.decimalMax = metric.decimalMax == null || decimalValue.compareTo(metric.decimalMax) > 0
+                                ? decimalValue : metric.decimalMax;
                             metric.count++;
                         }
                     } catch (NumberFormatException ignored) { }
@@ -878,8 +884,7 @@ public final class Main {
                         throw new IllegalArgumentException("집계 결과가 유효한 숫자 범위를 벗어났습니다.");
                     }
                     if (decimalPlaces >= 0) {
-                        value = java.math.BigDecimal.valueOf(value)
-                            .setScale(decimalPlaces, java.math.RoundingMode.HALF_UP).doubleValue();
+                        value = roundedAggregate(metric, aggregation.operation, decimalPlaces);
                     }
                     item.put(multi ? aggregation.outputName : "value", value);
                     if (!multi) item.put("numeric_count", metric.count);
@@ -961,6 +966,21 @@ public final class Main {
         double sum;
         double min = Double.POSITIVE_INFINITY;
         double max = Double.NEGATIVE_INFINITY;
+        java.math.BigDecimal decimalSum = java.math.BigDecimal.ZERO;
+        java.math.BigDecimal decimalMin;
+        java.math.BigDecimal decimalMax;
+    }
+
+    private static double roundedAggregate(NumericAccumulator metric, String operation, int decimalPlaces) {
+        java.math.BigDecimal value = switch (operation) {
+            case "sum" -> metric.decimalSum;
+            case "mean" -> metric.decimalSum.divide(java.math.BigDecimal.valueOf(metric.count),
+                decimalPlaces, java.math.RoundingMode.HALF_UP);
+            case "min" -> metric.decimalMin;
+            case "max" -> metric.decimalMax;
+            default -> throw new IllegalArgumentException("Unsupported rounded aggregation: " + operation);
+        };
+        return value.setScale(decimalPlaces, java.math.RoundingMode.HALF_UP).doubleValue();
     }
 
     private static final class GroupAccumulator {
@@ -1263,8 +1283,16 @@ public final class Main {
                         double value = Double.parseDouble(row[aggregation.valueIndex].trim());
                         if (!Double.isFinite(value)) continue;
                         NumericAccumulator metric = acc.metrics.computeIfAbsent(aggregation.outputName, ignored -> new NumericAccumulator());
-                        metric.sum += value; metric.min = Math.min(metric.min, value);
-                        metric.max = Math.max(metric.max, value); metric.count++;
+                        java.math.BigDecimal decimalValue = java.math.BigDecimal.valueOf(value);
+                        metric.sum += value;
+                        metric.decimalSum = metric.decimalSum.add(decimalValue);
+                        metric.min = Math.min(metric.min, value);
+                        metric.max = Math.max(metric.max, value);
+                        metric.decimalMin = metric.decimalMin == null || decimalValue.compareTo(metric.decimalMin) < 0
+                            ? decimalValue : metric.decimalMin;
+                        metric.decimalMax = metric.decimalMax == null || decimalValue.compareTo(metric.decimalMax) > 0
+                            ? decimalValue : metric.decimalMax;
+                        metric.count++;
                     } catch (NumberFormatException ignored) { }
                 }
             }
@@ -1292,8 +1320,7 @@ public final class Main {
                                 case "max" -> metric.max;
                                 default -> throw new IllegalStateException("Unsupported aggregation");
                             };
-                            if (decimals >= 0) value = java.math.BigDecimal.valueOf(value)
-                                .setScale(decimals, java.math.RoundingMode.HALF_UP).doubleValue();
+                            if (decimals >= 0) value = roundedAggregate(metric, aggregation.operation, decimals);
                             row[i + 1] = Double.toString(value);
                         }
                     }
