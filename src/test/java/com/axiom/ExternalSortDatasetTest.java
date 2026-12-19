@@ -30,7 +30,7 @@ class ExternalSortDatasetTest {
         try {
             try (var writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
                 writer.write("id,score,payload\n");
-                String payload = "x".repeat(1500);
+                String payload = "x".repeat(2200);
                 for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "," + payload + "\n");
             }
 
