@@ -1616,7 +1616,7 @@ public final class Main {
 
     private static long estimateSortRowMemory(String[] row) {
         // Account conservatively for row references, String objects/backing arrays, parser copies and sort overhead.
-        long estimate = 64L + (long) row.length * 224L;
+        long estimate = 64L + (long) row.length * 256L;
         for (String value : row) estimate += 2L * value.length();
         return estimate;
     }
