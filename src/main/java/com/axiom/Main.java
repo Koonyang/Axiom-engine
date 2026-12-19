@@ -15,6 +15,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 
 /** Axiom Engine tool implementations exposed through the official MCP Java SDK. */
 public final class Main {
@@ -256,6 +259,16 @@ public final class Main {
         long benchmarkHeapBefore = usedHeap();
         long benchmarkPeakBefore = heapPoolPeakSum();
         long benchmarkMaxHeap = Runtime.getRuntime().maxMemory();
+        AtomicBoolean heapSampling = new AtomicBoolean(true);
+        AtomicLong sampledPeakHeap = new AtomicLong(benchmarkHeapBefore);
+        Thread heapSampler = new Thread(() -> {
+            while (heapSampling.get()) {
+                sampledPeakHeap.accumulateAndGet(usedHeap(), Math::max);
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+            }
+        }, "axiom-benchmark-heap-sampler");
+        heapSampler.setDaemon(true);
+        heapSampler.start();
         Files.createDirectories(INPUT);
         Files.createDirectories(OUTPUT);
         Path input = Files.createTempFile(INPUT, "axiom-benchmark-", ".csv");
@@ -416,9 +429,22 @@ public final class Main {
             result.put("jvm_heap_used_after_bytes", usedHeap());
             result.put("jvm_heap_pool_peak_sum_bytes", heapPoolPeakSum());
             result.put("jvm_heap_pool_peak_sum_delta_bytes", Math.max(0L, heapPoolPeakSum() - benchmarkPeakBefore));
-            result.put("heap_note", "heap_used_delta_bytes는 작업 직전/직후 샘플 차이. jvm_heap_pool_peak_sum_bytes는 각 JVM 힙 메모리 풀의 peak high-water mark 합계이며 동시에 관측된 프로세스 전체 최대치나 작업별 순간 최대치는 아닙니다.");
+            heapSampling.set(false);
+            heapSampler.interrupt();
+            try {
+                heapSampler.join(1000);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("힙 메모리 샘플러 종료가 중단됐습니다.", interrupted);
+            }
+            result.put("jvm_sampled_peak_heap_used_bytes", sampledPeakHeap.get());
+            result.put("jvm_sampled_peak_heap_delta_bytes", Math.max(0L, sampledPeakHeap.get() - benchmarkHeapBefore));
+            result.put("heap_sampling_interval_ms", 5);
+            result.put("heap_note", "jvm_sampled_peak_heap_used_bytes는 벤치마크 전체 실행 중 5ms 간격으로 샘플링한 used heap의 최대값입니다. 짧은 순간 피크는 샘플 사이에 발생하면 놓칠 수 있습니다. jvm_heap_pool_peak_sum_bytes는 각 JVM 힙 메모리 풀의 peak high-water mark 합계이며 동시에 관측된 프로세스 전체 최대치가 아닙니다.");
             return result;
         } finally {
+            heapSampling.set(false);
+            heapSampler.interrupt();
             for (Path output : generatedOutputs) {
                 try { Files.deleteIfExists(output); } catch (IOException ignored) { }
             }
