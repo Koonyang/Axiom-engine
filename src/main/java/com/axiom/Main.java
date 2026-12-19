@@ -277,7 +277,6 @@ public final class Main {
             result.put("total_columns", 4 + wideColumns);
             result.put("input_bytes", Files.size(input));
             result.put("jvm_max_heap_bytes", benchmarkMaxHeap);
-            result.put("sort_in_memory_budget_bytes", inMemorySortBudgetBytes());
             result.put("input_rows", rows);
             result.put("expected_filtered_rows", expectedFiltered);
             result.put("expected_group_count", 10);
@@ -334,6 +333,9 @@ public final class Main {
             result.put("sort_algorithm", sorted.path("sort_algorithm").asText());
             result.put("sort_runs", sorted.path("sort_runs").asInt());
             result.put("sort_chunk_rows", sorted.path("sort_chunk_rows").asInt());
+            result.put("sort_memory_budget_bytes", sorted.path("sort_memory_budget_bytes").asLong(-1));
+            result.put("sort_estimated_memory_bytes", sorted.path("sort_estimated_memory_bytes").asLong(-1));
+            result.put("sort_chunk_memory_budget_bytes", sorted.path("sort_chunk_memory_budget_bytes").asLong(-1));
             rememberOutput(generatedOutputs, sorted);
 
             boolean pipelineEligible = rows * (4L + wideColumns) <= 5_000_000L;
@@ -1452,10 +1454,11 @@ public final class Main {
         if (!Set.of("asc", "desc").contains(order))
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
 
-        // Keep small CSVs entirely in memory; retain external merge sort for larger inputs.
+        // Keep small CSVs in memory only when the conservative estimate fits the live JVM budget.
+        long inMemoryBudget = inMemorySortBudgetBytes();
         if (Files.size(input) <= 20L * 1024 * 1024 && IN_MEMORY_SORT_PERMIT.tryAcquire()) {
             try {
-                long inMemoryBudget = inMemorySortBudgetBytes();
+                inMemoryBudget = inMemorySortBudgetBytes();
                 if (inMemoryBudget > 0) {
                     ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order, inMemoryBudget);
                     if (inMemory != null) return inMemory;
@@ -1540,6 +1543,8 @@ public final class Main {
             result.put("sort_algorithm", "external_merge_sort");
             result.put("sort_chunk_rows", maxChunkRowsUsed);
             result.put("sort_chunk_memory_budget_bytes", SORT_CHUNK_MEMORY_BUDGET_BYTES);
+            result.put("sort_memory_budget_bytes", inMemoryBudget);
+            result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
             result.put("sort_runs", runFiles.size());
             return result;
         } catch (IOException | RuntimeException e) {
@@ -1605,12 +1610,14 @@ public final class Main {
         result.put("sort_runs", 0);
         result.put("sort_estimated_memory_bytes", estimatedMemoryBytes);
         result.put("sort_memory_budget_bytes", memoryBudgetBytes);
+        result.put("sort_chunk_memory_budget_bytes", SORT_CHUNK_MEMORY_BUDGET_BYTES);
         result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
         return result;
     }
 
     private static long estimateSortRowMemory(String[] row) {
-        long estimate = 64L + (long) row.length * 48L;
+        // Account conservatively for row references, String objects/backing arrays, parser copies and sort overhead.
+        long estimate = 64L + (long) row.length * 256L;
         for (String value : row) estimate += 2L * value.length();
         return estimate;
     }
