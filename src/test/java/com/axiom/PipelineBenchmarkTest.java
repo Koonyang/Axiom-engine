@@ -46,6 +46,12 @@ class PipelineBenchmarkTest {
         for (int size : new int[] {5, 20}) {
             ObjectNode result = (ObjectNode) method.invoke(null, JSON.createObjectNode().put("size_mib", size));
             assertTrue(result.path("all_checks_passed").asBoolean(), "Benchmark " + size + " MiB failed: " + result.toPrettyString());
+            assertTrue(result.path("sort_memory_budget_bytes").asLong() > 0, result.toPrettyString());
+            assertTrue(result.path("sort_chunk_memory_budget_bytes").asLong() > 0, result.toPrettyString());
+            if ("in_memory_sort".equals(result.path("sort_algorithm").asText())) {
+                assertTrue(result.path("sort_estimated_memory_bytes").asLong() > 0, result.toPrettyString());
+                assertTrue(result.path("sort_estimated_memory_bytes").asLong() <= result.path("sort_memory_budget_bytes").asLong(), result.toPrettyString());
+            }
             results.add(result);
         }
         Path report = Path.of("build", "benchmark-results.json");
