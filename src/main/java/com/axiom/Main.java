@@ -55,10 +55,10 @@ public final class Main {
         addTool(tools, "delete_dataset", "서버 입력 폴더의 CSV 파일 삭제", schema("file", "string"));
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
         addTool(tools, "benchmark_dataset", "서버 내부에서 합성 CSV를 생성해 실제 CSV 처리 성능과 정확성을 검증 (5 또는 20 MiB)", schema("size_mib", "integer"));
-        addTool(tools, "group_dataset", "CSV 그룹별 다중 집계 (count, sum, mean, min, max)", groupSchema());
+        addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다.", groupSchema());
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
-        addTool(tools, "filter_dataset", "CSV 행 필터링: 여러 조건 AND/OR, 미리보기 생략 및 간결한 CSV 응답 지원", filterSchema());
+        addTool(tools, "filter_dataset", "CSV 행 필터링. file 필수, conditions(최대 20개), condition_logic(and/or), include_preview, preview_limit, response_format(json/csv)를 지원합니다. 조건 value는 문자열입니다.", filterSchema());
         addTool(tools, "transform_file", "CSV 열 선택·제거·이름 변경 후 새 파일 생성", transformSchema());
         addTool(tools, "add_column_dataset", "기존 숫자 열에 상수를 더하거나 빼거나 곱하거나 나눠 새 열을 생성", schema("file", "string", "new_column", "string", "source_column", "string", "operation", "string", "value", "number"));
         addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
@@ -110,6 +110,9 @@ public final class Main {
         ArrayNode itemRequired = item.putArray("required");
         itemRequired.add("operation");
         item.put("additionalProperties", false);
+        props.putObject("response_format").put("type", "string")
+            .set("enum", JSON.valueToTree(List.of("json", "compact")));
+        props.putObject("decimal_places").put("type", "integer").put("minimum", 0).put("maximum", 12);
         ArrayNode required = s.putArray("required");
         required.add("file");
         required.add("group_column");
@@ -721,6 +724,15 @@ public final class Main {
         requireCsvSize(file);
         String groupColumn = requiredText(a, "group_column");
         boolean multi = a.path("aggregations").isArray();
+        String responseFormat = a.path("response_format").asText("json").trim().toLowerCase(Locale.ROOT);
+        if (!Set.of("json", "compact").contains(responseFormat)) {
+            throw new IllegalArgumentException("response_format은 json 또는 compact여야 합니다.");
+        }
+        boolean hasDecimalPlaces = a.has("decimal_places");
+        int decimalPlaces = hasDecimalPlaces ? a.path("decimal_places").asInt(-1) : -1;
+        if (hasDecimalPlaces && (decimalPlaces < 0 || decimalPlaces > 12)) {
+            throw new IllegalArgumentException("decimal_places는 0~12 범위의 정수여야 합니다.");
+        }
         List<GroupAggregation> aggregations = new ArrayList<>();
         if (multi) {
             JsonNode requested = a.path("aggregations");
@@ -841,6 +853,10 @@ public final class Main {
                     if (!Double.isFinite(value)) {
                         throw new IllegalArgumentException("집계 결과가 유효한 숫자 범위를 벗어났습니다.");
                     }
+                    if (decimalPlaces >= 0) {
+                        value = java.math.BigDecimal.valueOf(value)
+                            .setScale(decimalPlaces, java.math.RoundingMode.HALF_UP).doubleValue();
+                    }
                     item.put(multi ? aggregation.outputName : "value", value);
                     if (!multi) item.put("numeric_count", metric.count);
                 }
@@ -881,10 +897,24 @@ public final class Main {
             } else {
                 result.put("operation", aggregations.get(0).operation);
             }
-            result.set("groups", results);
             result.put("output_file", ROOT.relativize(output).toString());
             result.put("output_rows", results.size());
-            result.set("output_columns", JSON.valueToTree(outputColumns));
+            if ("compact".equals(responseFormat)) {
+                result.set("columns", JSON.valueToTree(outputColumns));
+                ArrayNode compactRows = result.putArray("rows");
+                for (JsonNode group : results) {
+                    ArrayNode row = compactRows.addArray();
+                    row.add(group.path("group").asText());
+                    for (int i = 1; i < outputColumns.size(); i++) {
+                        JsonNode value = group.get(multi ? outputColumns.get(i) : "value");
+                        if (value == null || value.isNull()) row.addNull();
+                        else row.add(value);
+                    }
+                }
+            } else {
+                result.set("groups", results);
+                result.set("output_columns", JSON.valueToTree(outputColumns));
+            }
             return result;
         }
     }
