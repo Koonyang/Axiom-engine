@@ -160,6 +160,17 @@ final class ExternalSortSupport {
      */
     static MergeStats merge(List<Path> runs, Path target, Path workDir, int fanIn,
                             Comparator<String[]> comparator, RunIo io, Runnable cancelCheck) throws IOException {
+        return merge(runs, target, workDir, fanIn, comparator, io, null, cancelCheck);
+    }
+
+    /**
+     * Numeric-key variant: parse each row's key once when it enters a merge cursor instead of
+     * reparsing both values on every priority-queue comparison.
+     */
+    static MergeStats merge(List<Path> runs, Path target, Path workDir, int fanIn,
+                            Comparator<String[]> comparator, RunIo io,
+                            java.util.function.ToDoubleFunction<String[]> numericKey,
+                            Runnable cancelCheck) throws IOException {
         if (fanIn < 2) throw new IllegalArgumentException("fanIn must be at least 2");
         List<Path> current = new ArrayList<>(runs);
         List<Path> intermediates = new ArrayList<>();
@@ -187,7 +198,7 @@ final class ExternalSortSupport {
                     if (size == 1) { next.add(group.get(0)); continue; }
                     Path merged = Files.createTempFile(workDir, "merge-", ".tmp");
                     intermediates.add(merged);
-                    mergeGroup(group, merged, comparator, io, cancelCheck, peakOpen);
+                    mergeGroup(group, merged, comparator, io, numericKey, cancelCheck, peakOpen);
                     rewritten += size;
                     for (Path consumed : group) deleteQuietly(consumed);
                     next.add(merged);
@@ -198,7 +209,7 @@ final class ExternalSortSupport {
             }
             long finalStarted = System.nanoTime();
             long intermediateMs = (finalStarted - intermediateStarted) / 1_000_000L;
-            long rows = mergeGroup(current, target, comparator, io, cancelCheck, peakOpen);
+            long rows = mergeGroup(current, target, comparator, io, numericKey, cancelCheck, peakOpen);
             for (Path consumed : current) deleteQuietly(consumed);
             return new MergeStats(passes, intermediates.size(), rows, intermediateMs,
                 (System.nanoTime() - finalStarted) / 1_000_000L, rewritten, peakOpen[0]);
@@ -209,18 +220,25 @@ final class ExternalSortSupport {
     }
 
     private static long mergeGroup(List<Path> group, Path target, Comparator<String[]> comparator,
-                                   RunIo io, Runnable cancelCheck, int[] peakOpen) throws IOException {
+                                   RunIo io, java.util.function.ToDoubleFunction<String[]> numericKey,
+                                   Runnable cancelCheck, int[] peakOpen) throws IOException {
         List<RowSource> sources = new ArrayList<>();
+        double[] numericKeys = numericKey == null ? null : new double[group.size()];
         long rows = 0;
         try {
             PriorityQueue<int[]> queue = new PriorityQueue<>(Math.max(1, group.size()), (l, r) -> {
-                int compared = comparator.compare(sources.get(l[0]).current(), sources.get(r[0]).current());
+                int compared = numericKeys == null
+                    ? comparator.compare(sources.get(l[0]).current(), sources.get(r[0]).current())
+                    : Double.compare(numericKeys[l[0]], numericKeys[r[0]]);
                 return compared != 0 ? compared : Integer.compare(l[0], r[0]);
             });
             for (int i = 0; i < group.size(); i++) {
                 RowSource source = io.open(group.get(i));
                 sources.add(source);
-                if (source.current() != null) queue.add(new int[] {i});
+                if (source.current() != null) {
+                    if (numericKeys != null) numericKeys[i] = numericKey.applyAsDouble(source.current());
+                    queue.add(new int[] {i});
+                }
             }
             try (RowSink sink = io.create(target)) {
                 peakOpen[0] = Math.max(peakOpen[0], sources.size() + 1);
@@ -231,7 +249,10 @@ final class ExternalSortSupport {
                     sink.write(source.current());
                     rows++;
                     source.advance();
-                    if (source.current() != null) queue.add(top);
+                    if (source.current() != null) {
+                        if (numericKeys != null) numericKeys[top[0]] = numericKey.applyAsDouble(source.current());
+                        queue.add(top);
+                    }
                 }
             }
             return rows;
