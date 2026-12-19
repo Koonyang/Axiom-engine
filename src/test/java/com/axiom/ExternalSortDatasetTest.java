@@ -105,7 +105,12 @@ class ExternalSortDatasetTest {
                     + (cause == null ? e.getMessage() : cause.getClass().getSimpleName() + ": " + cause.getMessage()), cause);
             }
             assertEquals("external_merge_sort", result.path("sort_algorithm").asText());
-            assertEquals(budget, result.path("sort_chunk_memory_budget_bytes").asLong());
+            assertEquals(budget, result.path("sort_chunk_requested_memory_budget_bytes").asLong());
+            long expectedEffective = ExternalSortSupport.effectiveChunkBudgetBytes(
+                budget, Runtime.getRuntime().maxMemory(), ExternalSortSupport.EXTERNAL_SORT_PERMITS);
+            assertEquals(expectedEffective, result.path("sort_chunk_memory_budget_bytes").asLong());
+            assertTrue(result.path("sort_chunk_memory_budget_bytes").asLong() <= budget);
+            assertEquals("in_memory_gate_only", result.path("sort_memory_budget_scope").asText());
             assertTrue(result.path("sort_chunk_rows").asInt() > 127);
             assertTrue(result.path("sort_runs").asInt() < 10025);
             assertEquals(10025, result.path("rows_sorted").asInt());
@@ -204,6 +209,126 @@ class ExternalSortDatasetTest {
             try (var paths = Files.list(Path.of("data/output"))) {
                 assertFalse(paths.anyMatch(p -> p.getFileName().toString().startsWith("sort-runs-")));
             }
+        } finally {
+            Files.deleteIfExists(input);
+        }
+    }
+
+    private static final int WIDE_COLUMNS = 100;
+    private static final int WIDE_ROWS = 4400;
+
+    /** Over 20MiB so the in-memory path is skipped; 100 columns so a 1MiB chunk budget holds few rows. */
+    private static Path writeWideCsv(String prefix) throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        Path input = Files.createTempFile(Path.of("data/input"), prefix, ".csv");
+        try (var writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
+            StringBuilder header = new StringBuilder("score,id");
+            for (int c = 2; c < WIDE_COLUMNS - 1; c++) header.append(",c").append(c);
+            header.append(",payload\n");
+            writer.write(header.toString());
+            String payload = "p".repeat(5000);
+            for (int i = 0; i < WIDE_ROWS; i++) {
+                StringBuilder row = new StringBuilder().append(i % 7).append(',').append(i);
+                for (int c = 2; c < WIDE_COLUMNS - 1; c++) row.append(",v");
+                row.append(',').append(payload).append('\n');
+                writer.write(row.toString());
+            }
+        }
+        assertTrue(Files.size(input) > 20L * 1024 * 1024, "fixture must be too large for the in-memory path");
+        return input;
+    }
+
+    private static void assertSortedDescendingAndStable(Path output) throws Exception {
+        int previousScore = Integer.MAX_VALUE;
+        int previousId = -1;
+        long count = 0;
+        try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
+             CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+            for (CSVRecord row : parser) {
+                int id = Integer.parseInt(row.get("id"));
+                int score = Integer.parseInt(row.get("score"));
+                assertTrue(score <= previousScore, "scores must be descending");
+                if (score == previousScore) assertTrue(id > previousId, "equal keys must keep source order");
+                previousScore = score;
+                previousId = id;
+                count++;
+            }
+        }
+        assertEquals(WIDE_ROWS, count);
+    }
+
+    private static void assertNoSortTempDirectories() throws Exception {
+        try (var paths = Files.list(Path.of("data/output"))) {
+            assertFalse(paths.anyMatch(p -> p.getFileName().toString().startsWith("sort-runs-")),
+                "temporary sort-runs directories must be removed");
+        }
+    }
+
+    @Test
+    void moreThanSixtyFourRunsAreMergedInMultiplePassesAndStayStable() throws Exception {
+        Path input = writeWideCsv("external-sort-multipass-");
+        Path output = null;
+        try {
+            ObjectNode result = invokeSort(input, "score", "numeric", "desc", 1024L * 1024);
+            assertEquals("external_merge_sort", result.path("sort_algorithm").asText());
+            assertTrue(result.path("sort_runs").asInt() > 64, "fixture must create more runs than the fan-in");
+            assertEquals(64, result.path("sort_merge_fan_in").asInt());
+            assertTrue(result.path("sort_merge_passes").asInt() >= 1);
+            assertTrue(result.path("sort_intermediate_files").asInt() >= 1);
+            assertEquals(WIDE_ROWS, result.path("rows_sorted").asInt());
+            output = Path.of(result.path("output_file").asText());
+            assertSortedDescendingAndStable(output);
+            assertNoSortTempDirectories();
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
+    void concurrentExternalSortsAllFinishAndReleaseTheirPermits() throws Exception {
+        Path input = writeWideCsv("external-sort-concurrent-");
+        List<Path> outputs = new ArrayList<>();
+        int requests = ExternalSortSupport.EXTERNAL_SORT_PERMITS + 2;
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(requests);
+        try {
+            List<java.util.concurrent.Future<ObjectNode>> futures = new ArrayList<>();
+            for (int i = 0; i < requests; i++) {
+                futures.add(pool.submit(() -> invokeSort(input, "score", "numeric", "desc")));
+            }
+            for (var future : futures) {
+                ObjectNode result = future.get(5, java.util.concurrent.TimeUnit.MINUTES);
+                assertEquals("external_merge_sort", result.path("sort_algorithm").asText());
+                assertEquals(ExternalSortSupport.EXTERNAL_SORT_PERMITS, result.path("sort_external_concurrency").asInt());
+                outputs.add(Path.of(result.path("output_file").asText()));
+            }
+            for (Path output : outputs) assertSortedDescendingAndStable(output);
+            java.lang.reflect.Field permit = Main.class.getDeclaredField("EXTERNAL_SORT_PERMIT");
+            permit.setAccessible(true);
+            assertEquals(ExternalSortSupport.EXTERNAL_SORT_PERMITS,
+                ((java.util.concurrent.Semaphore) permit.get(null)).availablePermits());
+            assertNoSortTempDirectories();
+        } finally {
+            pool.shutdownNow();
+            Files.deleteIfExists(input);
+            for (Path output : outputs) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
+    void failedExternalSortReleasesPermitAndRemovesTemporaryFiles() throws Exception {
+        Path input = writeWideCsv("external-sort-failure-");
+        try {
+            // Unknown sort column fails after the permit is taken; nothing may leak.
+            InvocationTargetException error = assertThrows(InvocationTargetException.class,
+                () -> invokeSort(input, "no_such_column", "numeric", "asc"));
+            assertInstanceOf(IllegalArgumentException.class, error.getCause());
+            java.lang.reflect.Field permit = Main.class.getDeclaredField("EXTERNAL_SORT_PERMIT");
+            permit.setAccessible(true);
+            assertEquals(ExternalSortSupport.EXTERNAL_SORT_PERMITS,
+                ((java.util.concurrent.Semaphore) permit.get(null)).availablePermits());
+            assertNoSortTempDirectories();
         } finally {
             Files.deleteIfExists(input);
         }

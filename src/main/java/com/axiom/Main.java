@@ -24,6 +24,8 @@ public final class Main {
     private static final long MAX_CSV_BYTES = 25L * 1024 * 1024;
     private static final int MAX_CSV_COLUMNS = 256;
     private static final Semaphore IN_MEMORY_SORT_PERMIT = new Semaphore(1);
+    // Caps concurrent external sorts so open files and chunk memory stay bounded; waiting requests are fair (FIFO).
+    private static final Semaphore EXTERNAL_SORT_PERMIT = new Semaphore(ExternalSortSupport.EXTERNAL_SORT_PERMITS, true);
     private static final ThreadPoolExecutor JOBS = new ThreadPoolExecutor(
         2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(32),
         task -> {
@@ -1505,11 +1507,36 @@ public final class Main {
             }
         }
 
+        long maxHeap = Runtime.getRuntime().maxMemory();
+        long effectiveChunkBudgetBytes = ExternalSortSupport.effectiveChunkBudgetBytes(
+            chunkMemoryBudgetBytes, maxHeap, ExternalSortSupport.EXTERNAL_SORT_PERMITS);
+        // Wait up to PERMIT_WAIT_SECONDS for a free slot; after that reject instead of queueing forever.
+        boolean acquired;
+        try {
+            acquired = EXTERNAL_SORT_PERMIT.tryAcquire(ExternalSortSupport.PERMIT_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("작업이 취소되었습니다.");
+        }
+        if (!acquired) {
+            throw new IllegalStateException("다른 정렬 작업이 진행 중이라 "
+                + ExternalSortSupport.PERMIT_WAIT_SECONDS + "초 안에 시작하지 못했습니다. 잠시 후 다시 시도하세요.");
+        }
+        try {
+            return sortDatasetExternal(input, column, sortType, order, chunkMemoryBudgetBytes,
+                effectiveChunkBudgetBytes, inMemoryBudget);
+        } finally {
+            EXTERNAL_SORT_PERMIT.release();
+        }
+    }
+
+    private static ObjectNode sortDatasetExternal(Path input, String column, String sortType, String order,
+                                                  long requestedChunkBudgetBytes, long chunkMemoryBudgetBytes,
+                                                  long inMemoryBudget) throws IOException {
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         Files.createDirectories(OUTPUT);
         Path tempDir = Files.createTempDirectory(OUTPUT, "sort-runs-");
         List<Path> runFiles = new ArrayList<>();
-        List<SortRunCursor> cursors = new ArrayList<>();
         Path output = null;
         List<String> headers;
         int columnIndex;
@@ -1549,28 +1576,21 @@ public final class Main {
 
             output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
             final int sortIndex = columnIndex;
-            PriorityQueue<SortRunCursor> queue = new PriorityQueue<>((left, right) -> {
-                int compared = compareSortValues(left.row[sortIndex], right.row[sortIndex], sortType, order);
-                return compared != 0 ? compared : Integer.compare(left.runIndex, right.runIndex);
-            });
-            for (int i = 0; i < runFiles.size(); i++) {
-                SortRunCursor cursor = new SortRunCursor(i, runFiles.get(i), headers.size());
-                cursors.add(cursor);
-                if (cursor.row != null) queue.add(cursor);
-            }
-            try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                 CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-                printer.printRecord(headers);
-                while (!queue.isEmpty()) {
-                    checkCancellation();
-                    SortRunCursor cursor = queue.poll();
-                    printer.printRecord((Object[]) cursor.row);
-                    rowsSorted++;
-                    cursor.advance();
-                    if (cursor.row != null) queue.add(cursor);
+            final Path finalOutput = output;
+            final List<String> runHeaders = headers;
+            ExternalSortSupport.RunIo runIo = new ExternalSortSupport.RunIo() {
+                @Override public ExternalSortSupport.RowSource open(Path run) throws IOException {
+                    return new SortRunCursor(0, run, runHeaders.size());
                 }
-            }
+                @Override public ExternalSortSupport.RowSink create(Path target) throws IOException {
+                    return new CsvRunSink(target, runHeaders, target.equals(finalOutput));
+                }
+            };
+            ExternalSortSupport.MergeStats mergeStats = ExternalSortSupport.merge(runFiles, output, tempDir,
+                ExternalSortSupport.MAX_MERGE_FAN_IN,
+                (left, right) -> compareSortValues(left[sortIndex], right[sortIndex], sortType, order),
+                runIo, Main::checkCancellation);
+            rowsSorted = mergeStats.rows();
             long mergeMs = (System.nanoTime() - mergeStarted) / 1_000_000L;
             ObjectNode result = JSON.createObjectNode();
             result.put("success", true);
@@ -1583,8 +1603,16 @@ public final class Main {
             result.put("order", order);
             result.put("sort_algorithm", "external_merge_sort");
             result.put("sort_chunk_rows", maxChunkRowsUsed);
+            result.put("sort_chunk_requested_memory_budget_bytes", requestedChunkBudgetBytes);
             result.put("sort_chunk_memory_budget_bytes", chunkMemoryBudgetBytes);
+            result.put("sort_external_pool_bytes", ExternalSortSupport.externalSortPoolBytes(Runtime.getRuntime().maxMemory()));
+            result.put("sort_external_concurrency", ExternalSortSupport.EXTERNAL_SORT_PERMITS);
+            result.put("sort_merge_fan_in", ExternalSortSupport.MAX_MERGE_FAN_IN);
+            result.put("sort_merge_passes", mergeStats.intermediatePasses());
+            result.put("sort_intermediate_files", mergeStats.intermediateFiles());
+            // Only the in-memory vs external decision uses this value; it does not limit the external sort.
             result.put("sort_memory_budget_bytes", inMemoryBudget);
+            result.put("sort_memory_budget_scope", "in_memory_gate_only");
             result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
             result.put("sort_runs", runFiles.size());
             result.put("sort_run_generation_ms", runGenerationMs);
@@ -1594,7 +1622,6 @@ public final class Main {
             if (output != null) try { Files.deleteIfExists(output); } catch (IOException ignored) { }
             throw e;
         } finally {
-            for (SortRunCursor cursor : cursors) try { cursor.close(); } catch (IOException ignored) { }
             for (Path run : runFiles) try { Files.deleteIfExists(run); } catch (IOException ignored) { }
             try (var paths = Files.walk(tempDir)) {
                 paths.sorted(Comparator.reverseOrder()).forEach(path -> {
@@ -1698,7 +1725,7 @@ public final class Main {
         return "desc".equals(order) ? -compared : compared;
     }
 
-    private static final class SortRunCursor implements AutoCloseable {
+    private static final class SortRunCursor implements ExternalSortSupport.RowSource {
         final int runIndex;
         final CSVParser parser;
         final Iterator<CSVRecord> records;
@@ -1719,14 +1746,39 @@ public final class Main {
             }
         }
 
-        void advance() {
+        @Override public void advance() {
             if (!records.hasNext()) { row = null; return; }
             CSVRecord record = records.next();
             row = new String[columnCount];
             for (int i = 0; i < columnCount; i++) row[i] = i < record.size() ? record.get(i) : "";
         }
 
+        @Override public String[] current() { return row; }
+
         @Override public void close() throws IOException { parser.close(); }
+    }
+
+    private static final class CsvRunSink implements ExternalSortSupport.RowSink {
+        private final CSVPrinter printer;
+
+        CsvRunSink(Path file, List<String> headers, boolean createNew) throws IOException {
+            Writer writer = createNew
+                ? Files.newBufferedWriter(file, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                : Files.newBufferedWriter(file, StandardCharsets.UTF_8);
+            CSVPrinter created;
+            try {
+                created = new CSVPrinter(writer, CSVFormat.DEFAULT);
+                created.printRecord(headers);
+            } catch (IOException | RuntimeException e) {
+                try { writer.close(); } catch (IOException ignored) { }
+                throw e;
+            }
+            this.printer = created;
+        }
+
+        @Override public void write(String[] row) throws IOException { printer.printRecord((Object[]) row); }
+
+        @Override public void close() throws IOException { printer.close(); }
     }
 
     private static void requireCsvSize(Path file) throws IOException {
