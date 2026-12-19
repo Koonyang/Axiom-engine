@@ -304,4 +304,4 @@ Example:
 }
 ```
 
-`sort_dataset` uses in-memory sorting for CSV inputs up to 12 MiB and retains external merge sort for larger files. The threshold is deliberately conservative for the memory limits of small hosted instances.
+`sort_dataset` uses in-memory sorting for CSV inputs up to 20 MiB and retains external merge sort for larger files. The in-memory path is additionally bounded to 250,000 rows and 5,000,000 cells; files above those limits use external merge sort.
