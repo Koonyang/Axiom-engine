@@ -305,4 +305,4 @@ Example:
 }
 ```
 
-`sort_dataset` attempts in-memory sorting only for files up to 20 MiB, subject to a dynamic budget capped at 25% of JVM max heap, a reserved heap safety margin, 250,000 rows, and 5,000,000 cells. Only one in-memory sort may run at a time; when any guard is exceeded, it falls back to external merge sort. `benchmark_dataset` supports 5, 20, and 25 MiB files plus up to 252 extra columns (256 total), and reports JVM max heap and process-wide heap peak metrics.
+`sort_dataset` attempts in-memory sorting only for files up to 20 MiB, subject to a dynamic budget capped at 25% of JVM max heap, a reserved heap safety margin, 250,000 rows, and 5,000,000 cells. Only one in-memory sort may run at a time; when any guard is exceeded, it falls back to external merge sort. `benchmark_dataset` supports 5, 20, and 25 MiB files plus up to 252 extra columns (256 total), and reports JVM max heap and sum of per-pool JVM heap peak metrics.
