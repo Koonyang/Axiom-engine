@@ -259,7 +259,7 @@ public final class Main {
                     int score = (int) (rows % 10000);
                     StringBuilder rowBuilder = new StringBuilder()
                         .append(id).append(",D").append(rows % 10).append(",").append(score).append(",").append(payload);
-                    for (int c = 0; c < wideColumns; c++) rowBuilder.append(",v").append((rows + c) % 100);
+                    for (int c = 0; c < wideColumns; c++) rowBuilder.append(",x");
                     String row = rowBuilder.append('\n').toString();
                     long rowBytes = row.getBytes(StandardCharsets.UTF_8).length;
                     if (bytes + rowBytes > targetBytes) break;
