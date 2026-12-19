@@ -1164,6 +1164,7 @@ public final class Main {
                 String[] row = new String[headers.size()];
                 for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
                 rows.add(row);
+                if (rows.size() > 250_000) throw new IllegalArgumentException("pipeline_dataset은 메모리 안전을 위해 최대 250,000행까지 지원합니다. 더 큰 파일은 개별 도구를 사용하세요.");
             }
         }
         long inputRows = rows.size();
@@ -1328,7 +1329,8 @@ public final class Main {
 
         // Keep small CSVs entirely in memory; retain external merge sort for larger inputs.
         if (Files.size(input) <= 12L * 1024 * 1024) {
-            return sortDatasetInMemory(input, column, sortType, order);
+            ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order);
+            if (inMemory != null) return inMemory;
         }
 
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
@@ -1430,6 +1432,7 @@ public final class Main {
                 for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
                 if ("numeric".equals(sortType)) parseFiniteSortNumber(row[index]);
                 rows.add(row);
+                if (rows.size() > 150_000) return null;
             }
         }
         int index = headers.indexOf(column);
