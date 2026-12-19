@@ -328,7 +328,7 @@ public final class Main {
         String name = operationResult.path("output_file").asText("");
         if (name.isBlank()) return;
         String filename = name.substring(name.lastIndexOf('/') + 1);
-        if (!filename.contains("\\\\") && !filename.equals(".") && !filename.equals("..")) {
+        if (!filename.contains("\\") && !filename.equals(".") && !filename.equals("..")) {
             outputs.add(OUTPUT.resolve(filename).normalize());
         }
     }
