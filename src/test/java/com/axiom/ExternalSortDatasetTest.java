@@ -94,6 +94,7 @@ class ExternalSortDatasetTest {
                 result = invokeSort(input, "score", "numeric", "desc", budget);
             } catch (InvocationTargetException e) {
                 Throwable cause = e.getCause();
+                if (cause != null) cause.printStackTrace(System.err);
                 throw new AssertionError("Custom chunk-budget sort failed: "
                     + (cause == null ? e.getMessage() : cause.getClass().getSimpleName() + ": " + cause.getMessage()), cause);
             }
