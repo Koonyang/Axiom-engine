@@ -57,7 +57,7 @@ Render Free의 로컬 파일은 재시작·재배포 시 사라집니다. 이를
 - `upload_dataset`: CSV 텍스트를 서버 입력 폴더에 업로드
 - `import_dataset_from_url`: 공개 `https://raw.githubusercontent.com/` CSV를 서버에서 직접 다운로드. 필수 인자는 `file`(저장할 `.csv` 파일명)과 `url`(GitHub Raw URL)
 - `analyze_dataset`: CSV 숫자 열 요약 통계. JSON 통계와 함께 요약 CSV를 `data/output/`에 생성하고 행·열 메타데이터 반환
-- `group_dataset`: 지정한 열을 기준으로 그룹화하고 count, sum, mean, min, max 집계 (그룹 최대 1000개; 숫자 집계는 유효한 숫자 값만 사용). 기존 JSON 결과와 함께 `data/output/`에 CSV 결과 파일을 생성하며, 반환된 `output_file`을 `read_dataset_chunk` 및 `filter_dataset`의 입력으로 재사용 가능
+- `group_dataset`: 지정한 열을 기준으로 count, sum, mean, min, max 집계 (그룹 최대 1000개). 기본 `response_format=json`은 기존 객체형 `groups`를 반환. `response_format=compact`는 열 이름을 한 번만 담은 `columns`와 배열형 `rows`로 반환해 응답을 축약. `decimal_places`(0~12)를 지정하면 집계 숫자를 반올림하며, 같은 반올림값을 결과 CSV에도 저장. 반환된 `output_file`은 `read_dataset_chunk` 및 후속 처리에 재사용 가능
 - `read_dataset_chunk`: CSV를 offset/limit으로 페이지 단위 조회 (한 번에 최대 500행)
 - `sort_dataset`: 입력 CSV 또는 처리 결과 CSV를 지정한 열 기준으로 정렬 (text/numeric, asc/desc; 원본 유지). 출력 파일과 행·열 메타데이터 반환
 - `filter_dataset`: 아래 입력 스키마와 예시 참고. 숫자 비교값도 `value`에 문자열로 전달
@@ -68,6 +68,45 @@ Render Free의 로컬 파일은 재시작·재배포 시 사라집니다. 이를
 - `get_task_result`는 같은 결과를 여러 번 반환합니다. AI가 결과를 가져간 뒤 `acknowledge_task`를 호출하면 작업 기록이 즉시 삭제됩니다. 회수 확인을 놓친 완료 작업은 최대 30분의 임시 보관 후 정리됩니다.
 - `execute_code`: 별도 인증 Sandbox Worker를 통한 격리 Java 실행 (기본 비활성화)
 
+
+
+### `group_dataset` 응답 옵션
+
+기존 호출과 호환되도록 기본값은 `response_format: "json"`이며 기존 `groups` 객체 배열을 그대로 반환합니다.
+
+- `response_format: "compact"`: 반복되는 열 이름을 제거하고 `columns`에 열 이름을 한 번만, `rows`에 각 행을 배열로 반환합니다. `read_dataset_chunk`와 같은 형태입니다.
+- `decimal_places`: 선택값 정수 0~12. 집계 결과를 지정한 소수 자릿수로 HALF_UP 반올림합니다. 지정하지 않으면 기존 정밀도를 유지합니다. 응답과 저장되는 집계 CSV에 동일하게 적용됩니다.
+
+예시:
+
+~~~json
+{
+  "file": "sales.csv",
+  "group_column": "department",
+  "aggregations": [
+    { "operation": "count" },
+    { "operation": "mean", "numeric_column": "ratio" }
+  ],
+  "response_format": "compact",
+  "decimal_places": 4
+}
+~~~
+
+응답 형태:
+
+~~~json
+{
+  "success": true,
+  "group_count": 2,
+  "columns": ["department", "count", "ratio_mean"],
+  "rows": [
+    ["IT", 12, 0.8536],
+    ["HR", 8, 0.7214]
+  ],
+  "output_file": "data/output/grouped-example.csv",
+  "output_rows": 2
+}
+~~~
 
 ### `filter_dataset` 입력 스키마 (실제 런타임 기준)
 
