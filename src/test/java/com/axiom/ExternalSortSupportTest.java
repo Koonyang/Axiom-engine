@@ -129,13 +129,14 @@ class ExternalSortSupportTest {
         List<Path> runs = new ArrayList<>();
         List<String[]> expected = new ArrayList<>();
         String[][] values = {
-            {{"9", "a"}, {"5", "b"}, {"5", "c"}, {"1", "d"}},
-            {{"8", "e"}, {"5", "f"}, {"2", "g"}, {"1", "h"}}
+            {"9", "a"}, {"5", "b"}, {"5", "c"}, {"1", "d"},
+            {"8", "e"}, {"5", "f"}, {"2", "g"}, {"1", "h"}
         };
-        for (int r = 0; r < values.length; r++) {
+        for (int r = 0; r < 2; r++) {
             Path run = dir.resolve(String.format("run-%05d.tsv", r));
             try (ExternalSortSupport.RowSink sink = io.create(run)) {
-                for (String[] row : values[r]) {
+                for (int i = r * 4; i < (r + 1) * 4; i++) {
+                    String[] row = values[i];
                     sink.write(row);
                     expected.add(row);
                 }
