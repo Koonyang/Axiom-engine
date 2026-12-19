@@ -166,8 +166,120 @@ class ExternalSortSupportTest {
     }
 
     @Test
-    void maxFanInIsSixtyFour() {
-        assertEquals(64, ExternalSortSupport.MAX_MERGE_FAN_IN);
+    void fanInIsBoundedByMemoryShareHardCapAndFileDescriptors() {
+        long mib = 1024L * 1024;
+        long cursor = 60L * 1024;
+        // 16MiB share / 60KiB per cursor would allow ~270, but the hard cap wins.
+        assertEquals(ExternalSortSupport.MAX_MERGE_FAN_IN,
+            ExternalSortSupport.maxFanIn(16 * mib, cursor, 1_048_576, 2));
+        // Memory limit wins on a small share: (1MiB - reserve) / 60KiB.
+        int small = ExternalSortSupport.maxFanIn(mib, cursor, 1_048_576, 2);
+        assertTrue(small >= 2 && small < 20, "small share must give a small fan-in, was " + small);
+        // File descriptor limit wins: a quarter of 1024 shared by 2 sorts, minus the sink.
+        assertEquals(127, ExternalSortSupport.maxFanIn(64 * mib, cursor, 1024, 2));
+        // Never below 2, even with no memory at all.
+        assertEquals(2, ExternalSortSupport.maxFanIn(0, cursor, 1_048_576, 2));
+        // Unknown descriptor limit (<= 0) falls back to the hard cap.
+        assertEquals(ExternalSortSupport.MAX_MERGE_FAN_IN, ExternalSortSupport.maxFanIn(64 * mib, cursor, -1, 2));
+    }
+
+    @Test
+    void cursorMemoryEstimateGrowsWithRowWidth() {
+        String[] narrow = {"1", "a"};
+        String[] wide = new String[256];
+        java.util.Arrays.fill(wide, "value");
+        assertTrue(ExternalSortSupport.estimateMergeRowBytes(wide) > ExternalSortSupport.estimateMergeRowBytes(narrow));
+        assertTrue(ExternalSortSupport.mergeCursorBytes(ExternalSortSupport.estimateMergeRowBytes(wide))
+            > ExternalSortSupport.mergeCursorBytes(ExternalSortSupport.estimateMergeRowBytes(narrow)));
+    }
+
+    @Test
+    void slightlyTooManyRunsRewriteOnlyTheRunsThatMustBeMerged() throws Exception {
+        Path dir = Files.createTempDirectory("ext-sort-support-");
+        TsvIo io = new TsvIo();
+        List<String[]> all = writeRuns(dir, io, 9, 12, 5L);
+        Path target = dir.resolve("final.tsv");
+
+        ExternalSortSupport.MergeStats stats =
+            ExternalSortSupport.merge(listRuns(dir), target, dir, 8, BY_KEY, io, () -> { });
+
+        assertEquals(1, stats.intermediatePasses());
+        assertEquals(1, stats.intermediateFiles());
+        assertEquals(2, stats.rewrittenRuns(), "9 runs with fan-in 8 only need two runs merged");
+        List<String[]> expected = new ArrayList<>(all);
+        expected.sort(BY_KEY);
+        List<String[]> actual = readRows(target);
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) assertArrayEquals(expected.get(i), actual.get(i), "row " + i);
+        assertEquals(1, fileCount(dir));
+    }
+
+    @Test
+    void thousandRunsStayWithinFanInAndStayStable() throws Exception {
+        Path dir = Files.createTempDirectory("ext-sort-support-");
+        TsvIo io = new TsvIo();
+        List<String[]> all = writeRuns(dir, io, 1067, 2, 9L);
+        Path target = dir.resolve("final.tsv");
+        int fanIn = 64;
+
+        ExternalSortSupport.MergeStats stats =
+            ExternalSortSupport.merge(listRuns(dir), target, dir, fanIn, BY_KEY, io, () -> { });
+
+        assertTrue(stats.peakOpenFiles() <= fanIn + 1, "peak open files was " + stats.peakOpenFiles());
+        assertTrue(io.maxOpen.get() <= fanIn + 1, "observed open handles was " + io.maxOpen.get());
+        assertEquals(0, io.open.get());
+        List<String[]> expected = new ArrayList<>(all);
+        expected.sort(BY_KEY);
+        List<String[]> actual = readRows(target);
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) assertArrayEquals(expected.get(i), actual.get(i), "row " + i);
+        assertEquals(1, fileCount(dir));
+    }
+
+    @Test
+    void binaryRunRoundTripKeepsAwkwardValues() throws Exception {
+        Path dir = Files.createTempDirectory("ext-sort-support-");
+        Path run = dir.resolve("run-00000.run");
+        List<String[]> rows = List.of(
+            new String[] {"1", "", "a,b", "say \"hi\"", "line1\nline2\r\n", "한글 😀 ñ"},
+            new String[] {"2", "x".repeat(100_000), "", "", "", ""},
+            new String[] {"3", "\t", " ", "\\", "\u0000", "end"});
+        try (ExternalSortSupport.RowSink sink = ExternalSortSupport.createBinaryRun(run)) {
+            for (String[] row : rows) sink.write(row);
+        }
+        List<String[]> read = new ArrayList<>();
+        try (ExternalSortSupport.RowSource source = ExternalSortSupport.openBinaryRun(run, 6)) {
+            while (source.current() != null) { read.add(source.current()); source.advance(); }
+        }
+        assertEquals(rows.size(), read.size());
+        for (int i = 0; i < rows.size(); i++) assertArrayEquals(rows.get(i), read.get(i), "row " + i);
+    }
+
+    @Test
+    void emptyBinaryRunHasNoRows() throws Exception {
+        Path dir = Files.createTempDirectory("ext-sort-support-");
+        Path run = dir.resolve("run-00000.run");
+        try (ExternalSortSupport.RowSink sink = ExternalSortSupport.createBinaryRun(run)) { }
+        try (ExternalSortSupport.RowSource source = ExternalSortSupport.openBinaryRun(run, 3)) {
+            assertTrue(source.current() == null);
+        }
+    }
+
+    @Test
+    void truncatedBinaryRunIsReportedAsAnError() throws Exception {
+        Path dir = Files.createTempDirectory("ext-sort-support-");
+        Path run = dir.resolve("run-00000.run");
+        try (ExternalSortSupport.RowSink sink = ExternalSortSupport.createBinaryRun(run)) {
+            sink.write(new String[] {"1", "abcdefghij"});
+            sink.write(new String[] {"2", "klmnopqrst"});
+        }
+        byte[] bytes = Files.readAllBytes(run);
+        Files.write(run, java.util.Arrays.copyOf(bytes, bytes.length - 8));
+        assertThrows(IOException.class, () -> {
+            try (ExternalSortSupport.RowSource source = ExternalSortSupport.openBinaryRun(run, 2)) {
+                while (source.current() != null) source.advance();
+            }
+        });
     }
 
     @Test
