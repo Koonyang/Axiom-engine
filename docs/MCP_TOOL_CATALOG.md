@@ -11,7 +11,7 @@ This page records the 19 tools exposed by the deployed Axiom Engine MCP server.
 | `delete_dataset` | Delete an input dataset. |
 | `analyze_dataset` | Summarize numeric CSV columns and write a summary CSV. |
 | `filter_dataset` | Filter CSV rows using up to 20 AND/OR conditions; omit preview or return a compact CSV summary. |
-| `group_dataset` | Group rows and calculate count, sum, mean, min, and max aggregations. |
+| `group_dataset` | Group rows with count/sum/mean/min/max; supports compact column/row-array responses and optional decimal rounding. |
 | `sort_dataset` | Sort CSV rows by a selected column, including external merge sort for larger files. |
 | `read_dataset_chunk` | Read a bounded page of rows from an input or output CSV. |
 | `transform_file` | Select, drop, and rename CSV columns into a new output file. |
@@ -53,6 +53,40 @@ Example:
 ~~~
 
 CSV response format returns a compact metadata summary, not all filtered records. The complete result is written to the output file and can be read with `read_dataset_chunk`.
+
+## `group_dataset` response options
+
+- Default `response_format: "json"` preserves the existing object-based `groups` response.
+- `response_format: "compact"` returns column names once in `columns` and positional row arrays in `rows`, similar to `read_dataset_chunk`.
+- Optional `decimal_places` is an integer from 0 to 12. It rounds numeric aggregates using HALF_UP; when omitted, full existing precision is preserved. Rounding is applied consistently to the response and output CSV.
+
+Example:
+
+~~~json
+{
+  "file": "sales.csv",
+  "group_column": "department",
+  "aggregations": [
+    { "operation": "count" },
+    { "operation": "mean", "numeric_column": "ratio" }
+  ],
+  "response_format": "compact",
+  "decimal_places": 4
+}
+~~~
+
+Example compact result shape:
+
+~~~json
+{
+  "success": true,
+  "group_count": 2,
+  "columns": ["department", "count", "ratio_mean"],
+  "rows": [["IT", 12, 0.8536], ["HR", 8, 0.7214]],
+  "output_file": "data/output/grouped-example.csv",
+  "output_rows": 2
+}
+~~~
 
 ## Deployment notes
 
