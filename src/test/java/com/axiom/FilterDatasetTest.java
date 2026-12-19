@@ -56,6 +56,64 @@ class FilterDatasetTest {
     }
 
     @Test
+    void supportsMultipleAndConditionsWithoutPreview() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        String inputName = "filter-multi-" + UUID.randomUUID() + ".csv";
+        Path input = Path.of("data/input").resolve(inputName);
+        Files.writeString(input, "name,department,salary\nKim,IT,4000\nLee,HR,3000\nPark,IT,5000\nHan,IT,6000\n");
+        Path output = null;
+        try {
+            Method filter = Main.class.getDeclaredMethod("filter", JsonNode.class);
+            filter.setAccessible(true);
+            ObjectNode args = JSON.createObjectNode().put("file", inputName).put("include_preview", false);
+            var conditions = args.putArray("conditions");
+            conditions.addObject().put("column", "department").put("operator", "==").put("value", "IT");
+            conditions.addObject().put("column", "salary").put("operator", ">=").put("value", "5000");
+            JsonNode result = (JsonNode) filter.invoke(null, args);
+            assertEquals(2, result.path("rows_kept").asInt());
+            assertFalse(result.path("preview_included").asBoolean());
+            assertFalse(result.has("preview"));
+            assertEquals(2, result.path("condition_count").asInt());
+            output = Path.of(result.path("output_file").asText());
+            String csv = Files.readString(output);
+            assertTrue(csv.contains("Park,IT,5000"));
+            assertTrue(csv.contains("Han,IT,6000"));
+            assertFalse(csv.contains("Lee,HR,3000"));
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
+    void supportsOrConditionsAndCsvSummaryResponse() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        String inputName = "filter-or-" + UUID.randomUUID() + ".csv";
+        Path input = Path.of("data/input").resolve(inputName);
+        Files.writeString(input, "name,department\nKim,IT\nLee,HR\nPark,Sales\n");
+        Path output = null;
+        try {
+            Method filter = Main.class.getDeclaredMethod("filter", JsonNode.class);
+            filter.setAccessible(true);
+            ObjectNode args = JSON.createObjectNode().put("file", inputName)
+                .put("condition_logic", "or").put("include_preview", false).put("response_format", "csv");
+            var conditions = args.putArray("conditions");
+            conditions.addObject().put("column", "department").put("operator", "==").put("value", "IT");
+            conditions.addObject().put("column", "department").put("operator", "==").put("value", "Sales");
+            JsonNode result = (JsonNode) filter.invoke(null, args);
+            assertEquals(2, result.path("rows_kept").asInt());
+            assertTrue(result.path("__mcp_text").asText().startsWith("success,output_file,rows_kept"));
+            assertTrue(result.path("__mcp_text").asText().contains(",2,2,or"));
+            output = Path.of(result.path("output_file").asText());
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
     void supportsSymbolicLessThanAndNotEqual() throws Exception {
         Method compare = Main.class.getDeclaredMethod("compare", String.class, String.class, String.class);
         compare.setAccessible(true);
