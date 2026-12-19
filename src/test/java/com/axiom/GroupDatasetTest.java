@@ -22,7 +22,7 @@ class GroupDatasetTest {
         String inputName = "group-compact-" + UUID.randomUUID() + ".csv";
         Path input = Path.of("data/input").resolve(inputName);
         Files.writeString(input,
-            "team,score\\nA,0.8536458333333333\\nA,0\\nB,1.23456\\n");
+            "team,score\nA,0.8536458333333333\nA,0\nB,1.23456\n");
         Path output = null;
         try {
             Method group = Main.class.getDeclaredMethod("groupDataset", JsonNode.class);
