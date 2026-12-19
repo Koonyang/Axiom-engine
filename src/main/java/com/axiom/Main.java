@@ -728,8 +728,9 @@ public final class Main {
         if (!Set.of("json", "compact").contains(responseFormat)) {
             throw new IllegalArgumentException("response_format은 json 또는 compact여야 합니다.");
         }
-        int decimalPlaces = a.has("decimal_places") ? a.path("decimal_places").asInt(-1) : -1;
-        if (decimalPlaces < -1 || decimalPlaces > 12) {
+        boolean hasDecimalPlaces = a.has("decimal_places");
+        int decimalPlaces = hasDecimalPlaces ? a.path("decimal_places").asInt(-1) : -1;
+        if (hasDecimalPlaces && (decimalPlaces < 0 || decimalPlaces > 12)) {
             throw new IllegalArgumentException("decimal_places는 0~12 범위의 정수여야 합니다.");
         }
         List<GroupAggregation> aggregations = new ArrayList<>();
