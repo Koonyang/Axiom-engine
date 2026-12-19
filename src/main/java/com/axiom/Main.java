@@ -227,9 +227,16 @@ public final class Main {
 
     private static ObjectNode benchmarkDataset(JsonNode a) throws IOException {
         int sizeMiB = a.path("size_mib").asInt(0);
-        if (sizeMiB != 5 && sizeMiB != 20) {
-            throw new IllegalArgumentException("size_mib는 5 또는 20만 지원합니다.");
+        int wideColumns = a.path("wide_columns").asInt(0);
+        if (sizeMiB != 5 && sizeMiB != 20 && sizeMiB != 25) {
+            throw new IllegalArgumentException("size_mib는 5, 20 또는 25만 지원합니다.");
         }
+        if (wideColumns < 0 || wideColumns > 252) {
+            throw new IllegalArgumentException("wide_columns는 0~252 범위여야 합니다.");
+        }
+        long benchmarkHeapBefore = usedHeap();
+        long benchmarkPeakBefore = peakHeapUsed();
+        long benchmarkMaxHeap = Runtime.getRuntime().maxMemory();
         Files.createDirectories(INPUT);
         Files.createDirectories(OUTPUT);
         Path input = Files.createTempFile(INPUT, "axiom-benchmark-", ".csv");
@@ -240,14 +247,19 @@ public final class Main {
         long expectedFiltered = 0;
         try {
             try (BufferedWriter writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
-                String header = "id,department,score,payload\n";
+                StringBuilder headerBuilder = new StringBuilder("id,department,score,payload");
+                for (int c = 0; c < wideColumns; c++) headerBuilder.append(",extra_").append(c);
+                String header = headerBuilder.append('\n').toString();
                 writer.write(header);
                 bytes += header.getBytes(StandardCharsets.UTF_8).length;
                 String payload = "x".repeat(96);
                 while (true) {
                     long id = rows + 1;
                     int score = (int) (rows % 10000);
-                    String row = id + ",D" + (rows % 10) + "," + score + "," + payload + "\n";
+                    StringBuilder rowBuilder = new StringBuilder()
+                        .append(id).append(",D").append(rows % 10).append(",").append(score).append(",").append(payload);
+                    for (int c = 0; c < wideColumns; c++) rowBuilder.append(",v").append((rows + c) % 100);
+                    String row = rowBuilder.append('\n').toString();
                     long rowBytes = row.getBytes(StandardCharsets.UTF_8).length;
                     if (bytes + rowBytes > targetBytes) break;
                     writer.write(row);
@@ -260,7 +272,11 @@ public final class Main {
             ArrayNode measurements = JSON.createArrayNode();
             ObjectNode result = JSON.createObjectNode();
             result.put("size_mib_requested", sizeMiB);
+            result.put("wide_columns", wideColumns);
+            result.put("total_columns", 4 + wideColumns);
             result.put("input_bytes", Files.size(input));
+            result.put("jvm_max_heap_bytes", benchmarkMaxHeap);
+            result.put("sort_in_memory_budget_bytes", inMemorySortBudgetBytes());
             result.put("input_rows", rows);
             result.put("expected_filtered_rows", expectedFiltered);
             result.put("expected_group_count", 10);
@@ -318,6 +334,8 @@ public final class Main {
             result.put("sort_runs", sorted.path("sort_runs").asInt());
             rememberOutput(generatedOutputs, sorted);
 
+            boolean pipelineEligible = rows * (4L + wideColumns) <= 5_000_000L;
+            if (pipelineEligible) {
             ObjectNode pipelineArgs = JSON.createObjectNode().put("file", filename);
             pipelineArgs.putArray("filters").addObject()
                 .put("column", "score").put("operator", "gte").put("value", "5000");
@@ -338,6 +356,10 @@ public final class Main {
             result.put("pipeline_sort_correct", pipelineSorted);
             result.put("pipeline_correct", pipelineRows == 10 && pipelineSorted);
             rememberOutput(generatedOutputs, pipelined);
+            } else {
+                result.put("pipeline_skipped", true);
+                result.put("pipeline_skip_reason", "입력 셀 수가 pipeline_dataset의 5,000,000셀 제한을 초과함");
+            }
 
             ObjectNode readArgs = JSON.createObjectNode().put("file", filename).put("offset", 0).put("limit", 10);
             beforeHeap = usedHeap();
@@ -350,10 +372,14 @@ public final class Main {
                 && result.path("filter_correct").asBoolean()
                 && result.path("group_count_correct").asBoolean()
                 && result.path("sort_correct").asBoolean()
-                && result.path("pipeline_correct").asBoolean()
+                && (!pipelineEligible || result.path("pipeline_correct").asBoolean())
                 && result.path("read_first_10_correct").asBoolean();
             result.put("all_checks_passed", allCorrect);
-            result.put("heap_note", "heap_used_delta_bytes는 각 작업 직전/직후 샘플 차이이며 순간 최대 메모리 사용량이 아닙니다.");
+            result.put("jvm_heap_used_before_bytes", benchmarkHeapBefore);
+            result.put("jvm_heap_used_after_bytes", usedHeap());
+            result.put("jvm_heap_peak_used_bytes", peakHeapUsed());
+            result.put("jvm_heap_peak_delta_bytes", Math.max(0L, peakHeapUsed() - benchmarkPeakBefore));
+            result.put("heap_note", "heap_used_delta_bytes는 작업 직전/직후 샘플 차이. jvm_heap_peak_used_bytes는 JVM 프로세스 시작/마지막 peak reset 이후의 누적 high-water mark이며 작업별 순간 최대치가 아닙니다.");
             return result;
         } finally {
             for (Path output : generatedOutputs) {
