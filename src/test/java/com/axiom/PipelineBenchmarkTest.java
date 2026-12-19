@@ -32,6 +32,8 @@ class PipelineBenchmarkTest {
         assertEquals(256, wide.path("total_columns").asInt());
         assertTrue(wide.path("pipeline_skipped").asBoolean());
         assertEquals("external_merge_sort", wide.path("sort_algorithm").asText());
+        assertTrue(wide.path("sort_chunk_rows").asInt() < 5000,
+            "wide CSVs must use smaller memory-bounded external sort chunks");
         assertTrue(wide.path("jvm_max_heap_bytes").asLong() > 0);
         assertTrue(wide.path("jvm_heap_pool_peak_sum_bytes").asLong() > 0);
     }
