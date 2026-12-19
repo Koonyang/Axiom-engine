@@ -1123,6 +1123,8 @@ public final class Main {
         ArrayNode ar = agg.putArray("required"); ar.add("operation");
         agg.put("additionalProperties", false);
         gp.putObject("decimal_places").put("type", "integer").put("minimum", 0).put("maximum", 12);
+        ArrayNode groupRequired = group.putArray("required");
+        groupRequired.add("group_column"); groupRequired.add("aggregations");
         group.put("additionalProperties", false);
         ObjectNode sort = p.putObject("sort");
         sort.put("type", "object");
