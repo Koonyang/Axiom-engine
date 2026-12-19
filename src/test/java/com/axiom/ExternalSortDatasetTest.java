@@ -89,7 +89,14 @@ class ExternalSortDatasetTest {
                 String payload = "x".repeat(2200);
                 for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "," + payload + "\\n");
             }
-            ObjectNode result = invokeSort(input, "score", "numeric", "desc", budget);
+            ObjectNode result;
+            try {
+                result = invokeSort(input, "score", "numeric", "desc", budget);
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                throw new AssertionError("Custom chunk-budget sort failed: "
+                    + (cause == null ? e.getMessage() : cause.getClass().getSimpleName() + ": " + cause.getMessage()), cause);
+            }
             assertEquals("external_merge_sort", result.path("sort_algorithm").asText());
             assertEquals(budget, result.path("sort_chunk_memory_budget_bytes").asLong());
             assertTrue(result.path("sort_chunk_rows").asInt() > 127);
