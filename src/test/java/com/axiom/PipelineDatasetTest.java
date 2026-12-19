@@ -57,6 +57,57 @@ class PipelineDatasetTest {
     }
 
     @Test
+    void pipelineDecimalPlacesUsesHalfUpAndPersistsRoundedCsv() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        String name = "pipeline-rounding-" + UUID.randomUUID() + ".csv";
+        Path input = Path.of("data/input").resolve(name);
+        Files.writeString(input, "department,score\nA,1.23\nA,1.24\nB,2.34\nB,2.35\n");
+        Path output = null;
+        try {
+            ObjectNode args = JSON.createObjectNode().put("file", name);
+            ObjectNode group = args.putObject("group").put("group_column", "department");
+            group.putArray("aggregations").addObject().put("operation", "mean").put("numeric_column", "score");
+            group.put("decimal_places", 2);
+            args.putObject("sort").put("column", "score_mean").put("sort_type", "numeric").put("order", "desc");
+            Method method = Main.class.getDeclaredMethod("pipelineDataset", JsonNode.class);
+            method.setAccessible(true);
+            JsonNode result = (JsonNode) method.invoke(null, args);
+            assertTrue(result.path("success").asBoolean());
+            output = Path.of(result.path("output_file").asText());
+            assertEquals("department,score_mean\nB,2.35\nA,1.24\n", Files.readString(output).replace("\r\n", "\n"));
+            assertEquals("2.35", result.path("preview").get(0).get(1).asText());
+            assertEquals("1.24", result.path("preview").get(1).get(1).asText());
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
+    void groupDatasetDecimalPlacesUsesExactDecimalAccumulation() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        String name = "group-rounding-" + UUID.randomUUID() + ".csv";
+        Path input = Path.of("data/input").resolve(name);
+        Files.writeString(input, "department,score\nA,1.23\nA,1.24\nB,2.34\nB,2.35\n");
+        Path output = null;
+        try {
+            ObjectNode args = JSON.createObjectNode().put("file", name).put("group_column", "department");
+            args.putArray("aggregations").addObject().put("operation", "mean").put("numeric_column", "score");
+            args.put("decimal_places", 2);
+            Method method = Main.class.getDeclaredMethod("groupDataset", JsonNode.class);
+            method.setAccessible(true);
+            JsonNode result = (JsonNode) method.invoke(null, args);
+            output = Path.of(result.path("output_file").asText());
+            assertEquals("department,score_mean\nA,1.24\nB,2.35\n", Files.readString(output).replace("\r\n", "\n"));
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
     void pipelineSchemaExposesAllStages() {
         JsonNode tools = Main.toolsList().path("tools");
         JsonNode schema = null;
