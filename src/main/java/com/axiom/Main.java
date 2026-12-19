@@ -8,6 +8,9 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import java.io.*;
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryPoolMXBean;
+import java.lang.management.MemoryType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -368,6 +371,25 @@ public final class Main {
     private static long usedHeap() {
         Runtime runtime = Runtime.getRuntime();
         return runtime.totalMemory() - runtime.freeMemory();
+    }
+
+    private static long peakHeapUsed() {
+        long peak = 0;
+        for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
+            if (pool.getType() == MemoryType.HEAP && pool.getPeakUsage() != null) {
+                peak += Math.max(0L, pool.getPeakUsage().getUsed());
+            }
+        }
+        return peak;
+    }
+
+    static long inMemorySortBudgetBytes() {
+        Runtime runtime = Runtime.getRuntime();
+        long maxHeap = runtime.maxMemory();
+        long available = Math.max(0L, maxHeap - usedHeap());
+        long reserve = Math.max(32L * 1024 * 1024, maxHeap / 3);
+        long safeAvailable = Math.max(0L, available - reserve);
+        return Math.min(maxHeap / 4, safeAvailable);
     }
 
     private static void addMeasurement(ArrayNode measurements, String name, long started,
@@ -1385,8 +1407,9 @@ public final class Main {
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
 
         // Keep small CSVs entirely in memory; retain external merge sort for larger inputs.
-        if (Files.size(input) <= 20L * 1024 * 1024) {
-            ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order);
+        long inMemoryBudget = inMemorySortBudgetBytes();
+        if (Files.size(input) <= 20L * 1024 * 1024 && inMemoryBudget > 0) {
+            ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order, inMemoryBudget);
             if (inMemory != null) return inMemory;
         }
 
@@ -1473,10 +1496,12 @@ public final class Main {
     }
 
 
-    private static ObjectNode sortDatasetInMemory(Path input, String column, String sortType, String order) throws IOException {
+    private static ObjectNode sortDatasetInMemory(Path input, String column, String sortType, String order,
+                                                   long memoryBudgetBytes) throws IOException {
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         List<String> headers;
         List<String[]> rows = new ArrayList<>();
+        long estimatedMemoryBytes = 0;
         try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
              CSVParser parser = format.parse(reader)) {
             headers = parser.getHeaderNames();
@@ -1488,8 +1513,12 @@ public final class Main {
                 String[] row = new String[headers.size()];
                 for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
                 if ("numeric".equals(sortType)) parseFiniteSortNumber(row[index]);
+                long rowEstimate = 64L + (long) row.length * 48L;
+                for (String value : row) rowEstimate += 2L * value.length();
+                estimatedMemoryBytes += rowEstimate;
+                if (rows.size() >= 250_000 || (long) rows.size() * headers.size() >= 5_000_000
+                    || estimatedMemoryBytes > memoryBudgetBytes) return null;
                 rows.add(row);
-                if (rows.size() > 250_000 || (long) rows.size() * headers.size() > 5_000_000) return null;
             }
         }
         int index = headers.indexOf(column);
@@ -1514,6 +1543,9 @@ public final class Main {
         result.put("order", order);
         result.put("sort_algorithm", "in_memory_sort");
         result.put("sort_runs", 0);
+        result.put("sort_estimated_memory_bytes", estimatedMemoryBytes);
+        result.put("sort_memory_budget_bytes", memoryBudgetBytes);
+        result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
         return result;
     }
 
