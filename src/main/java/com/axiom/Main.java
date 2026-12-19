@@ -138,10 +138,10 @@ public final class Main {
         ArrayNode ir = item.putArray("required");
         ir.add("column"); ir.add("operator"); ir.add("value");
         item.put("additionalProperties", false);
-        p.putObject("condition_logic").put("type", "string").put("enum", JSON.valueToTree(List.of("and", "or")));
+        p.putObject("condition_logic").put("type", "string").set("enum", JSON.valueToTree(List.of("and", "or")));
         p.putObject("include_preview").put("type", "boolean");
         p.putObject("preview_limit").put("type", "integer").put("minimum", 0).put("maximum", 20);
-        p.putObject("response_format").put("type", "string").put("enum", JSON.valueToTree(List.of("json", "csv")));
+        p.putObject("response_format").put("type", "string").set("enum", JSON.valueToTree(List.of("json", "csv")));
         ArrayNode required = s.putArray("required");
         required.add("file");
         s.put("additionalProperties", false);
