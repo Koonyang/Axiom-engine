@@ -36,6 +36,9 @@ class PipelineBenchmarkTest {
             "wide CSVs must use smaller memory-bounded external sort chunks");
         assertTrue(wide.path("jvm_max_heap_bytes").asLong() > 0);
         assertTrue(wide.path("jvm_heap_pool_peak_sum_bytes").asLong() > 0);
+        assertTrue(wide.path("jvm_sampled_peak_heap_used_bytes").asLong() > 0);
+        assertTrue(wide.path("jvm_sampled_peak_heap_delta_bytes").asLong() >= 0);
+        assertEquals(5, wide.path("heap_sampling_interval_ms").asInt());
     }
 
     @Test
@@ -48,6 +51,8 @@ class PipelineBenchmarkTest {
             assertTrue(result.path("all_checks_passed").asBoolean(), "Benchmark " + size + " MiB failed: " + result.toPrettyString());
             assertTrue(result.path("sort_memory_budget_bytes").asLong() >= 0, result.toPrettyString());
             assertTrue(result.path("sort_chunk_memory_budget_bytes").asLong() > 0, result.toPrettyString());
+            assertTrue(result.path("jvm_sampled_peak_heap_used_bytes").asLong() > 0, result.toPrettyString());
+            assertTrue(result.path("heap_sampling_interval_ms").asInt() == 5, result.toPrettyString());
             if ("in_memory_sort".equals(result.path("sort_algorithm").asText())) {
                 assertTrue(result.path("sort_estimated_memory_bytes").asLong() > 0, result.toPrettyString());
                 assertTrue(result.path("sort_estimated_memory_bytes").asLong() <= result.path("sort_memory_budget_bytes").asLong(), result.toPrettyString());
