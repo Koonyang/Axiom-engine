@@ -177,8 +177,10 @@ class ExternalSortSupportTest {
         assertTrue(small >= 2 && small < 20, "small share must give a small fan-in, was " + small);
         // File descriptor limit wins: a quarter of 1024 shared by 2 sorts, minus the sink.
         assertEquals(127, ExternalSortSupport.maxFanIn(64 * mib, cursor, 1024, 2));
-        // Never below 2, even with no memory at all.
-        assertEquals(2, ExternalSortSupport.maxFanIn(0, cursor, 1_048_576, 2));
+        // Reject when memory cannot hold the minimum two input cursors and output sink.
+        assertEquals(0, ExternalSortSupport.maxFanIn(0, cursor, 1_048_576, 2));
+        assertEquals(0, ExternalSortSupport.maxFanIn(16 * mib, cursor, 8, 2),
+            "descriptor limits below two input runs plus a sink must reject the merge");
         // Unknown descriptor limit (<= 0) falls back to the hard cap.
         assertEquals(ExternalSortSupport.MAX_MERGE_FAN_IN, ExternalSortSupport.maxFanIn(64 * mib, cursor, -1, 2));
     }
