@@ -121,4 +121,30 @@ class FilterDatasetTest {
         assertTrue((boolean) compare.invoke(null, "3", "!=", "4"));
         assertFalse((boolean) compare.invoke(null, "4", "<", "3"));
     }
+
+    @Test
+    void publishedFilterToolSchemaMatchesDocumentedArgumentNamesAndTypes() {
+        JsonNode tools = Main.toolsList().path("tools");
+        JsonNode filter = null;
+        for (JsonNode tool : tools) {
+            if ("filter_dataset".equals(tool.path("name").asText())) {
+                filter = tool.path("inputSchema");
+                break;
+            }
+        }
+        assertNotNull(filter, "filter_dataset must be registered");
+        JsonNode properties = filter.path("properties");
+        assertEquals("string", properties.path("file").path("type").asText());
+        assertFalse(properties.has("filename"));
+        assertEquals("string", properties.path("value").path("type").asText());
+        assertEquals("array", properties.path("conditions").path("type").asText());
+        JsonNode conditionItem = properties.path("conditions").path("items");
+        assertEquals("string", conditionItem.path("properties").path("value").path("type").asText());
+        assertEquals("and", properties.path("condition_logic").path("enum").get(0).asText());
+        assertEquals("or", properties.path("condition_logic").path("enum").get(1).asText());
+        assertEquals("boolean", properties.path("include_preview").path("type").asText());
+        assertEquals("integer", properties.path("preview_limit").path("type").asText());
+        assertEquals("string", properties.path("response_format").path("type").asText());
+        assertTrue(filter.path("required").toString().contains("file"));
+    }
 }
