@@ -236,7 +236,7 @@ public final class Main {
             throw new IllegalArgumentException("wide_columns는 0~252 범위여야 합니다.");
         }
         long benchmarkHeapBefore = usedHeap();
-        long benchmarkPeakBefore = peakHeapUsed();
+        long benchmarkPeakBefore = heapPoolPeakSum();
         long benchmarkMaxHeap = Runtime.getRuntime().maxMemory();
         Files.createDirectories(INPUT);
         Files.createDirectories(OUTPUT);
@@ -378,9 +378,9 @@ public final class Main {
             result.put("all_checks_passed", allCorrect);
             result.put("jvm_heap_used_before_bytes", benchmarkHeapBefore);
             result.put("jvm_heap_used_after_bytes", usedHeap());
-            result.put("jvm_heap_peak_used_bytes", peakHeapUsed());
-            result.put("jvm_heap_peak_delta_bytes", Math.max(0L, peakHeapUsed() - benchmarkPeakBefore));
-            result.put("heap_note", "heap_used_delta_bytes는 작업 직전/직후 샘플 차이. jvm_heap_peak_used_bytes는 JVM 프로세스 시작/마지막 peak reset 이후의 누적 high-water mark이며 작업별 순간 최대치가 아닙니다.");
+            result.put("jvm_heap_pool_peak_sum_bytes", heapPoolPeakSum());
+            result.put("jvm_heap_pool_peak_sum_delta_bytes", Math.max(0L, heapPoolPeakSum() - benchmarkPeakBefore));
+            result.put("heap_note", "heap_used_delta_bytes는 작업 직전/직후 샘플 차이. jvm_heap_pool_peak_sum_bytes는 각 JVM 힙 메모리 풀의 peak high-water mark 합계이며 동시에 관측된 프로세스 전체 최대치나 작업별 순간 최대치는 아닙니다.");
             return result;
         } finally {
             for (Path output : generatedOutputs) {
@@ -413,7 +413,7 @@ public final class Main {
         return runtime.totalMemory() - runtime.freeMemory();
     }
 
-    private static long peakHeapUsed() {
+    private static long heapPoolPeakSum() {
         long peak = 0;
         for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
             if (pool.getType() == MemoryType.HEAP && pool.getPeakUsage() != null) {
