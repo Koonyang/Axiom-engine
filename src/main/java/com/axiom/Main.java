@@ -110,6 +110,8 @@ public final class Main {
             .put("description", "추가 열 수. 기본 0, 최대 252 (기본 4열 포함 총 256열).");
         p.putObject("sort_chunk_memory_budget_bytes").put("type", "integer").put("minimum", 1048576).put("maximum", 33554432)
             .put("description", "외부 정렬 청크 메모리 예산(바이트). 기본 8MiB, 실험 범위 1~32MiB.");
+        p.putObject("retain_sort_output").put("type", "boolean")
+            .put("description", "true이면 정렬 결과 CSV를 data/output에 보존하고 sort_output_file 경로를 반환합니다. 기본 false.");
         s.putArray("required").add("size_mib");
         s.put("additionalProperties", false);
         return s;
@@ -250,6 +252,7 @@ public final class Main {
     private static ObjectNode benchmarkDataset(JsonNode a) throws IOException {
         int sizeMiB = a.path("size_mib").asInt(0);
         int wideColumns = a.path("wide_columns").asInt(0);
+        boolean retainSortOutput = a.path("retain_sort_output").asBoolean(false);
         if (sizeMiB != 5 && sizeMiB != 20 && sizeMiB != 25) {
             throw new IllegalArgumentException("size_mib는 5, 20 또는 25만 지원합니다.");
         }
@@ -384,10 +387,16 @@ public final class Main {
             result.put("sort_merge_comparisons", sorted.path("sort_merge_comparisons").asLong(-1));
             result.put("sort_numeric_key_extractions", sorted.path("sort_numeric_key_extractions").asLong(-1));
             result.put("sort_numeric_key_parse_baseline_estimate", sorted.path("sort_numeric_key_parse_baseline_estimate").asLong(-1));
+            if (retainSortOutput) {
+                result.put("sort_output_retained", true);
+                result.put("sort_output_file", sorted.path("output_file").asText());
+            } else {
+                result.put("sort_output_retained", false);
+            }
             result.put("sort_intermediate_files", sorted.path("sort_intermediate_files").asInt(-1));
             result.put("sort_intermediate_merge_ms", sorted.path("sort_intermediate_merge_ms").asLong(-1));
             result.put("sort_final_merge_ms", sorted.path("sort_final_merge_ms").asLong(-1));
-            rememberOutput(generatedOutputs, sorted);
+            if (!retainSortOutput) rememberOutput(generatedOutputs, sorted);
 
             boolean pipelineEligible = rows * (4L + wideColumns) <= 5_000_000L;
             if (pipelineEligible) {
