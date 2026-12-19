@@ -21,12 +21,22 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
       - name: Build and test
         run: gradle clean test jar
-      - name: Publish pipeline benchmark measurements
+      - name: Publish benchmark measurements
         if: always()
         run: |
-          if [ -f build/benchmark-results.json ]; then
-            cat build/benchmark-results.json >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for report in \
+            build/benchmark-results.json \
+            build/external-sort-benchmark-results.json \
+            build/pipeline-benchmark-results.json; do
+            if [ -f "$report" ]; then
+              echo "### $report" >> "$GITHUB_STEP_SUMMARY"
+              echo '---' >> "$GITHUB_STEP_SUMMARY"
+              echo ' ```json' >> "$GITHUB_STEP_SUMMARY"
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+              echo ' ```' >> "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - name: Build MCP service container image
         run: docker build --tag axiom-engine:ci .
       - name: Build isolated sandbox worker image
