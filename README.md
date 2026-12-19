@@ -60,6 +60,7 @@ Render Free의 로컬 파일은 재시작·재배포 시 사라집니다. 이를
 - `group_dataset`: 지정한 열을 기준으로 count, sum, mean, min, max 집계 (그룹 최대 1000개). 기본 `response_format=json`은 기존 객체형 `groups`를 반환. `response_format=compact`는 열 이름을 한 번만 담은 `columns`와 배열형 `rows`로 반환해 응답을 축약. `decimal_places`(0~12)를 지정하면 집계 숫자를 반올림하며, 같은 반올림값을 결과 CSV에도 저장. 반환된 `output_file`은 `read_dataset_chunk` 및 후속 처리에 재사용 가능
 - `read_dataset_chunk`: CSV를 offset/limit으로 페이지 단위 조회 (한 번에 최대 500행)
 - `sort_dataset`: 입력 CSV 또는 처리 결과 CSV를 지정한 열 기준으로 정렬 (text/numeric, asc/desc; 원본 유지). 출력 파일과 행·열 메타데이터 반환
+- `benchmark_dataset`: 서버 내부 합성 데이터로 5/20/25 MiB 처리 성능을 측정. `wide_columns`(0~252)로 최대 256열 데이터의 메모리 정렬 전환도 검증
 - `filter_dataset`: 아래 입력 스키마와 예시 참고. 숫자 비교값도 `value`에 문자열로 전달
 - `transform_file`: 입력 CSV 또는 처리 결과 CSV에서 `select_columns`(열 선택), `drop_columns`(열 제거), `rename_columns`(열 이름 변경)를 조합해 새 CSV 생성. 선택/제거는 동시에 사용할 수 없으며, 원본은 보존하고 결과 행·열 메타데이터 반환
 - `add_column_dataset`: 입력 CSV 또는 처리 결과 CSV의 숫자 열에 상수를 더하기/빼기/곱하기/나누기해 새 열을 추가한 CSV 생성. 기존 열은 보존하고 숫자가 아닌 값, 중복 열 이름, 0 나누기, 비유한 결과는 오류 처리
@@ -147,7 +148,7 @@ MCP 서버가 등록하는 스키마는 `Main.filterSchema()`에서 생성됩니
 `response_format: "csv"`는 처리된 전체 행을 응답 본문으로 반환하는 옵션이 아니라, 처리 건수와 출력 파일 경로 등을 담은 짧은 요약 CSV를 반환합니다. 실제 필터 결과 전체는 `output_file`에 저장되며 `read_dataset_chunk`로 읽을 수 있습니다.
 
 ## 현재 제한 및 보안
-이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `analyze_dataset`, `group_dataset`, `filter_dataset`, `sort_dataset`은 결과 CSV를 `data/output/`에 생성하며, `read_dataset_chunk`와 후속 `filter_dataset`, `sort_dataset`, `group_dataset`, `transform_file`에서 이 파일을 재사용할 수 있습니다. `transform_file`은 열 선택·제거·이름 변경을 지원하며 RFC 4180 CSV의 따옴표, 쉼표, 줄바꿈 값을 보존합니다. 각 결과는 JSON 미리보기/통계와 함께 `output_file`, `output_rows`, `output_columns` 메타데이터를 제공합니다. `sort_dataset`은 5,000행 단위의 외부 병합 정렬을 사용합니다. 각 청크를 임시 CSV run으로 정렬한 뒤 우선순위 큐로 병합하므로 전체 행을 메모리에 적재하지 않습니다. 임시 run 파일은 성공·실패·취소 시 정리하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다.
+이것은 1차 MVP입니다. CSV는 Apache Commons CSV로 처리하며 따옴표 안의 쉼표와 줄바꿈을 지원합니다. 입력 파일은 25 MiB 이하, 열 수는 256개 이하로 제한됩니다. `read_dataset_chunk`는 한 번에 최대 500행만 반환하므로 AI가 전체 파일을 한꺼번에 응답으로 받지 않고 필요한 구간을 나눠 읽을 수 있습니다. `group_dataset`은 파일을 순차적으로 읽으며 집계 상태는 그룹당 소량의 숫자만 메모리에 보관하고 그룹 수를 1000개로 제한합니다. `analyze_dataset`, `group_dataset`, `filter_dataset`, `sort_dataset`은 결과 CSV를 `data/output/`에 생성하며, `read_dataset_chunk`와 후속 `filter_dataset`, `sort_dataset`, `group_dataset`, `transform_file`에서 이 파일을 재사용할 수 있습니다. `transform_file`은 열 선택·제거·이름 변경을 지원하며 RFC 4180 CSV의 따옴표, 쉼표, 줄바꿈 값을 보존합니다. 각 결과는 JSON 미리보기/통계와 함께 `output_file`, `output_rows`, `output_columns` 메타데이터를 제공합니다. `sort_dataset`은 20 MiB 이하의 파일에 메모리 정렬을 우선 시도하지만, JVM 최대 힙의 25%를 넘지 않는 예산과 최소 1/3 힙 예약량을 적용하고 행·셀 상한도 검사합니다. 메모리 정렬은 한 번에 하나만 허용하며, 예산을 초과하거나 20 MiB를 넘으면 5,000행 단위 외부 병합 정렬로 전환합니다. 임시 run 파일은 성공·실패·취소 시 정리하며, 원본은 보존하고 정렬된 새 CSV를 출력합니다. 숫자 정렬에서는 해당 열의 모든 값이 유한한 숫자여야 합니다. `benchmark_dataset`은 5/20/25 MiB 및 최대 256열의 합성 데이터를 지원하며 JVM 최대 힙과 누적 힙 peak 지표를 함께 반환합니다.
 
 `execute_code`는 기본적으로 비활성화되어 있습니다. 실행은 별도 Sandbox Worker 프로세스가 담당하며, Axiom MCP 본체에는 Docker daemon 접근 권한을 부여하지 않습니다. 실행 컨테이너는 네트워크 차단, 메모리 128 MiB, CPU 0.5개, PID 32개, 읽기 전용 루트 파일시스템, 비특권 UID, capability 제거, no-new-privileges, 30초 이하 시간 제한을 적용합니다. 소스 파일만 읽기 전용으로 마운트하며 컴파일 결과는 임시 tmpfs에 생성합니다. 소스 크기는 64 KiB, 출력은 stdout/stderr는 각각 최대 64 KiB만 보관하며 초과 데이터는 버리면서 스트림을 계속 비웁니다. 컨테이너 파일 크기와 열린 파일 수도 제한합니다. Axiom 서비스가 Docker daemon에 접근할 수 없는 Render 배포에서는 이 기능을 활성화하지 마세요. Docker socket을 공개 인터넷이나 신뢰할 수 없는 컨테이너에 노출하면 안 됩니다.
 
@@ -304,4 +305,4 @@ Example:
 }
 ```
 
-`sort_dataset` uses in-memory sorting for CSV inputs up to 20 MiB and retains external merge sort for larger files. The in-memory path is additionally bounded to 250,000 rows and 5,000,000 cells; files above those limits use external merge sort.
+`sort_dataset` attempts in-memory sorting only for files up to 20 MiB, subject to a dynamic budget capped at 25% of JVM max heap, a reserved heap safety margin, 250,000 rows, and 5,000,000 cells. Only one in-memory sort may run at a time; when any guard is exceeded, it falls back to external merge sort. `benchmark_dataset` supports 5, 20, and 25 MiB files plus up to 252 extra columns (256 total), and reports JVM max heap and process-wide heap peak metrics.
