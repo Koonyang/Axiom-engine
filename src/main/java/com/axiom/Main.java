@@ -336,6 +336,8 @@ public final class Main {
             result.put("sort_memory_budget_bytes", sorted.path("sort_memory_budget_bytes").asLong(-1));
             result.put("sort_estimated_memory_bytes", sorted.path("sort_estimated_memory_bytes").asLong(-1));
             result.put("sort_chunk_memory_budget_bytes", sorted.path("sort_chunk_memory_budget_bytes").asLong(-1));
+            result.put("sort_run_generation_ms", sorted.path("sort_run_generation_ms").asLong(-1));
+            result.put("sort_merge_ms", sorted.path("sort_merge_ms").asLong(-1));
             rememberOutput(generatedOutputs, sorted);
 
             boolean pipelineEligible = rows * (4L + wideColumns) <= 5_000_000L;
@@ -1486,6 +1488,7 @@ public final class Main {
         int columnIndex;
         int maxChunkRowsUsed = 0;
         long rowsSorted = 0;
+        long runGenerationStarted = System.nanoTime();
         try {
             try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
                  CSVParser parser = inputFormat.parse(reader)) {
@@ -1514,6 +1517,8 @@ public final class Main {
                     runFiles.add(writeSortRun(tempDir, headers, chunk, columnIndex, sortType, order));
                 }
             }
+            long runGenerationMs = (System.nanoTime() - runGenerationStarted) / 1_000_000L;
+            long mergeStarted = System.nanoTime();
 
             output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
             final int sortIndex = columnIndex;
@@ -1539,6 +1544,7 @@ public final class Main {
                     if (cursor.row != null) queue.add(cursor);
                 }
             }
+            long mergeMs = (System.nanoTime() - mergeStarted) / 1_000_000L;
             ObjectNode result = JSON.createObjectNode();
             result.put("success", true);
             result.put("output_file", ROOT.relativize(output).toString());
@@ -1554,6 +1560,8 @@ public final class Main {
             result.put("sort_memory_budget_bytes", inMemoryBudget);
             result.put("sort_jvm_max_heap_bytes", Runtime.getRuntime().maxMemory());
             result.put("sort_runs", runFiles.size());
+            result.put("sort_run_generation_ms", runGenerationMs);
+            result.put("sort_merge_ms", mergeMs);
             return result;
         } catch (IOException | RuntimeException e) {
             if (output != null) try { Files.deleteIfExists(output); } catch (IOException ignored) { }

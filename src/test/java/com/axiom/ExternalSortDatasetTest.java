@@ -42,6 +42,8 @@ class ExternalSortDatasetTest {
             assertTrue(result.path("sort_chunk_rows").asInt() <= 5000);
             assertTrue(result.path("sort_chunk_memory_budget_bytes").asLong() > 0);
             assertTrue(result.path("sort_memory_budget_bytes").asLong() >= 0);
+            assertTrue(result.path("sort_run_generation_ms").asLong(-1) >= 0);
+            assertTrue(result.path("sort_merge_ms").asLong(-1) >= 0);
             output = Path.of(result.path("output_file").asText());
 
             int previousScore = Integer.MAX_VALUE;
