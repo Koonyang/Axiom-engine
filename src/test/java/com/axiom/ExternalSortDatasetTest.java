@@ -100,7 +100,7 @@ class ExternalSortDatasetTest {
         Path input = Files.createTempFile(Path.of("data/input"), "memory-sort-", ".csv");
         Path output = null;
         try {
-            Files.writeString(input, "id,score\\n0,3\\n1,1\\n2,2\\n3,1\\n", StandardCharsets.UTF_8);
+            Files.writeString(input, "id,score\n0,3\n1,1\n2,2\n3,1\n", StandardCharsets.UTF_8);
             ObjectNode result = invokeSort(input, "score", "numeric", "asc");
             assertEquals("in_memory_sort", result.path("sort_algorithm").asText());
             assertEquals(0, result.path("sort_runs").asInt());
