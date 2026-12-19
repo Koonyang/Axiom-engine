@@ -77,6 +77,46 @@ class ExternalSortDatasetTest {
     }
 
     @Test
+    void customChunkMemoryBudgetIsAppliedToExternalSort() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        Path input = Files.createTempFile(Path.of("data/input"), "external-sort-budget-", ".csv");
+        Path output = null;
+        long budget = 16L * 1024 * 1024;
+        try {
+            try (var writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
+                writer.write("id,score,payload\\n");
+                String payload = "x".repeat(2200);
+                for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "," + payload + "\\n");
+            }
+            ObjectNode result = invokeSort(input, "score", "numeric", "desc", budget);
+            assertEquals("external_merge_sort", result.path("sort_algorithm").asText());
+            assertEquals(budget, result.path("sort_chunk_memory_budget_bytes").asLong());
+            assertTrue(result.path("sort_chunk_rows").asInt() > 127);
+            assertTrue(result.path("sort_runs").asInt() < 10025);
+            assertEquals(10025, result.path("rows_sorted").asInt());
+            output = Path.of(result.path("output_file").asText());
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+    @Test
+    void customChunkMemoryBudgetRejectsUnsafeValues() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Path input = Files.createTempFile(Path.of("data/input"), "external-sort-budget-invalid-", ".csv");
+        try {
+            Files.writeString(input, "id,score\\n1,2\\n", StandardCharsets.UTF_8);
+            InvocationTargetException error = assertThrows(InvocationTargetException.class,
+                () -> invokeSort(input, "score", "numeric", "asc", 64L * 1024 * 1024));
+            assertInstanceOf(IllegalArgumentException.class, error.getCause());
+        } finally {
+            Files.deleteIfExists(input);
+        }
+    }
+
+    @Test
     void textAscendingSortIsCaseInsensitiveAndStable() throws Exception {
         Files.createDirectories(Path.of("data/input"));
         Files.createDirectories(Path.of("data/output"));
@@ -156,6 +196,10 @@ class ExternalSortDatasetTest {
     }
 
     private static ObjectNode invokeSort(Path input, String column, String type, String order) throws Exception {
+        return invokeSort(input, column, type, order, null);
+    }
+
+    private static ObjectNode invokeSort(Path input, String column, String type, String order, Long chunkBudget) throws Exception {
         Method method = Main.class.getDeclaredMethod("sortDataset", JsonNode.class);
         method.setAccessible(true);
         ObjectNode args = JSON.createObjectNode()
@@ -163,6 +207,7 @@ class ExternalSortDatasetTest {
             .put("column", column)
             .put("sort_type", type)
             .put("order", order);
+        if (chunkBudget != null) args.put("sort_chunk_memory_budget_bytes", chunkBudget);
         return (ObjectNode) method.invoke(null, args);
     }
 }
