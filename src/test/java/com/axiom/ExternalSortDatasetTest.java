@@ -85,9 +85,9 @@ class ExternalSortDatasetTest {
         long budget = 16L * 1024 * 1024;
         try {
             try (var writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
-                writer.write("id,score,payload\\n");
+                writer.write("id,score,payload\n");
                 String payload = "x".repeat(2200);
-                for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "," + payload + "\\n");
+                for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "," + payload + "\n");
             }
             try (var reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
                  var parser = org.apache.commons.csv.CSVFormat.DEFAULT.builder()
