@@ -302,6 +302,27 @@ public final class Main {
             result.put("sort_runs", sorted.path("sort_runs").asInt());
             rememberOutput(generatedOutputs, sorted);
 
+            ObjectNode pipelineArgs = JSON.createObjectNode().put("file", filename);
+            pipelineArgs.putArray("filters").addObject()
+                .put("column", "score").put("operator", "gte").put("value", "5000");
+            pipelineArgs.put("condition_logic", "and");
+            ObjectNode pipelineGroup = pipelineArgs.putObject("group").put("group_column", "department");
+            ArrayNode pipelineAggregations = pipelineGroup.putArray("aggregations");
+            pipelineAggregations.addObject().put("operation", "count");
+            pipelineAggregations.addObject().put("operation", "sum").put("numeric_column", "score");
+            pipelineArgs.putObject("sort").put("column", "score_sum").put("sort_type", "numeric").put("order", "desc");
+            beforeHeap = usedHeap();
+            started = System.nanoTime();
+            ObjectNode pipelined = pipelineDataset(pipelineArgs);
+            addMeasurement(measurements, "pipeline_filter_group_sort", started, beforeHeap, usedHeap(), pipelined);
+            long pipelineRows = pipelined.path("output_rows").asLong(-1);
+            boolean pipelineSorted = isSortedCsv(ROOT.resolve(pipelined.path("output_file").asText()).normalize(),
+                "score_sum", "numeric", "desc");
+            result.put("pipeline_rows_actual", pipelineRows);
+            result.put("pipeline_sort_correct", pipelineSorted);
+            result.put("pipeline_correct", pipelineRows == 10 && pipelineSorted);
+            rememberOutput(generatedOutputs, pipelined);
+
             ObjectNode readArgs = JSON.createObjectNode().put("file", filename).put("offset", 0).put("limit", 10);
             beforeHeap = usedHeap();
             started = System.nanoTime();
@@ -313,6 +334,7 @@ public final class Main {
                 && result.path("filter_correct").asBoolean()
                 && result.path("group_count_correct").asBoolean()
                 && result.path("sort_correct").asBoolean()
+                && result.path("pipeline_correct").asBoolean()
                 && result.path("read_first_10_correct").asBoolean();
             result.put("all_checks_passed", allCorrect);
             result.put("heap_note", "heap_used_delta_bytes는 각 작업 직전/직후 샘플 차이이며 순간 최대 메모리 사용량이 아닙니다.");
