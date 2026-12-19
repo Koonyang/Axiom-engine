@@ -94,6 +94,19 @@ public final class Main {
         return s;
     }
 
+    private static ObjectNode benchmarkSchema() {
+        ObjectNode s = JSON.createObjectNode();
+        s.put("type", "object");
+        ObjectNode p = s.putObject("properties");
+        p.putObject("size_mib").put("type", "integer")
+            .set("enum", JSON.valueToTree(List.of(5, 20, 25)));
+        p.putObject("wide_columns").put("type", "integer").put("minimum", 0).put("maximum", 252)
+            .put("description", "추가 열 수. 기본 0, 최대 252 (기본 4열 포함 총 256열).");
+        s.putArray("required").add("size_mib");
+        s.put("additionalProperties", false);
+        return s;
+    }
+
     private static ObjectNode groupSchema() {
         ObjectNode s = JSON.createObjectNode();
         s.put("type", "object");
