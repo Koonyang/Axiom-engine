@@ -9,7 +9,7 @@ This page records the 19 tools exposed by the deployed Axiom Engine MCP server.
 | `upload_dataset` | Upload a CSV dataset into the input dataset store. |\n| `import_dataset_from_url` | Download a public CSV directly from a GitHub Raw URL into the input dataset store. |
 | `delete_dataset` | Delete an input dataset. |
 | `analyze_dataset` | Summarize numeric CSV columns and write a summary CSV. |
-| `filter_dataset` | Filter CSV rows and write the filtered result CSV. |
+| `filter_dataset` | Filter CSV rows using up to 20 AND/OR conditions; omit preview or return a compact CSV summary. |
 | `group_dataset` | Group rows and calculate count, sum, mean, min, and max aggregations. |
 | `sort_dataset` | Sort CSV rows by a selected column, including external merge sort for larger files. |
 | `read_dataset_chunk` | Read a bounded page of rows from an input or output CSV. |
