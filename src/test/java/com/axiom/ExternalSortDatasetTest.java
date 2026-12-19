@@ -89,6 +89,12 @@ class ExternalSortDatasetTest {
                 String payload = "x".repeat(2200);
                 for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "," + payload + "\\n");
             }
+            try (var reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
+                 var parser = org.apache.commons.csv.CSVFormat.DEFAULT.builder()
+                     .setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+                assertEquals(3, parser.getHeaderNames().size(),
+                    "custom-budget fixture must contain exactly three CSV columns");
+            }
             ObjectNode result;
             try {
                 result = invokeSort(input, "score", "numeric", "desc", budget);
