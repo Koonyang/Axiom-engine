@@ -27,6 +27,7 @@ class PipelineBenchmarkTest {
         assertEquals("external_merge_sort", twentyFive.path("sort_algorithm").asText(),
             "25 MiB input must use external merge sort");
         assertHeapSamplingMetrics(twentyFive);
+        assertExternalSortStabilityMetrics(twentyFive);
         results.add(twentyFive);
 
         ObjectNode wide = (ObjectNode) method.invoke(null,
@@ -41,6 +42,7 @@ class PipelineBenchmarkTest {
         assertTrue(wide.path("jvm_max_heap_bytes").asLong() > 0);
         assertTrue(wide.path("jvm_heap_pool_peak_sum_bytes").asLong() > 0);
         assertHeapSamplingMetrics(wide);
+        assertExternalSortStabilityMetrics(wide);
         results.add(wide);
 
         writeBenchmarkReport(results, "EXTERNAL_SORT_BENCHMARK_RESULTS");
@@ -57,6 +59,7 @@ class PipelineBenchmarkTest {
             assertTrue(result.path("sort_memory_budget_bytes").asLong() >= 0, result.toPrettyString());
             assertTrue(result.path("sort_chunk_memory_budget_bytes").asLong() > 0, result.toPrettyString());
             assertHeapSamplingMetrics(result);
+            assertExternalSortStabilityMetrics(result);
             if ("in_memory_sort".equals(result.path("sort_algorithm").asText())) {
                 assertTrue(result.path("sort_estimated_memory_bytes").asLong() > 0, result.toPrettyString());
                 assertTrue(result.path("sort_estimated_memory_bytes").asLong() <= result.path("sort_memory_budget_bytes").asLong(), result.toPrettyString());
@@ -64,6 +67,18 @@ class PipelineBenchmarkTest {
             results.add(result);
         }
         writeBenchmarkReport(results, "PIPELINE_BENCHMARK_RESULTS");
+    }
+
+    private static void assertExternalSortStabilityMetrics(JsonNode result) {
+        assertTrue(result.path("sort_stability_correct").asBoolean(),
+            "external sort did not preserve equal-key input order: " + result.toPrettyString());
+        if ("external_merge_sort".equals(result.path("sort_algorithm").asText())) {
+            assertTrue(result.path("sort_merge_comparisons").asLong() > 0, result.toPrettyString());
+            assertTrue(result.path("sort_numeric_key_extractions").asLong() >= result.path("sort_rows_actual").asLong(),
+                result.toPrettyString());
+            assertTrue(result.path("sort_numeric_key_parse_baseline_estimate").asLong()
+                >= result.path("sort_numeric_key_extractions").asLong(), result.toPrettyString());
+        }
     }
 
     private static void assertHeapSamplingMetrics(JsonNode result) {
