@@ -755,6 +755,43 @@ public final class Main {
         return JSON.createObjectNode().put("success", true).put("deleted", file.getFileName().toString());
     }
 
+    /**
+     * Fast rejection for clearly non-numeric cells. This avoids constructing
+     * NumberFormatException for the overwhelmingly common text values in wide CSVs.
+     * Values that could be Java floating-point literals are still parsed by
+     * Double.parseDouble, preserving the existing numeric semantics.
+     */
+    private static boolean mayBeDouble(String value) {
+        if (value == null || value.isEmpty()) return false;
+        char first = value.charAt(0);
+        if (first == 'N' || first == 'I') return true; // NaN / Infinity (later excluded as non-finite)
+        int i = (first == '+' || first == '-') ? 1 : 0;
+        if (i == value.length()) return false;
+        boolean digits = false;
+        while (i < value.length() && Character.isDigit(value.charAt(i))) {
+            digits = true;
+            i++;
+        }
+        if (i < value.length() && value.charAt(i) == '.') {
+            i++;
+            while (i < value.length() && Character.isDigit(value.charAt(i))) {
+                digits = true;
+                i++;
+            }
+        }
+        if (!digits) return false;
+        if (i < value.length() && (value.charAt(i) == 'e' || value.charAt(i) == 'E')) {
+            i++;
+            if (i < value.length() && (value.charAt(i) == '+' || value.charAt(i) == '-')) i++;
+            int exponentStart = i;
+            while (i < value.length() && Character.isDigit(value.charAt(i))) i++;
+            if (i == exponentStart) return false;
+        }
+        if (i < value.length() && (value.charAt(i) == 'd' || value.charAt(i) == 'D'
+                || value.charAt(i) == 'f' || value.charAt(i) == 'F')) i++;
+        return i == value.length();
+    }
+
     private static ObjectNode analyze(JsonNode a) throws IOException {
         Path f = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(f);
@@ -772,8 +809,10 @@ public final class Main {
                 checkCancellation();
                 rows++;
                 for (int i = 0; i < Math.min(record.size(), cols.size()); i++) {
+                    String cell = record.get(i).trim();
+                    if (!mayBeDouble(cell)) continue;
                     try {
-                        double v = Double.parseDouble(record.get(i).trim());
+                        double v = Double.parseDouble(cell);
                         if (!Double.isFinite(v)) continue;
                         sum[i] += v;
                         min[i] = Math.min(min[i], v);
