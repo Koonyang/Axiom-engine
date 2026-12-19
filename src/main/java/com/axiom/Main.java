@@ -59,6 +59,7 @@ public final class Main {
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장", schema("file", "string", "column", "string", "sort_type", "string", "order", "string"));
         addTool(tools, "filter_dataset", "CSV 행 필터링. file 필수, conditions(최대 20개), condition_logic(and/or), include_preview, preview_limit, response_format(json/csv)를 지원합니다. 조건 value는 문자열입니다.", filterSchema());
+        addTool(tools, "pipeline_dataset", "CSV를 메모리에 한 번 적재해 필터 → 그룹 집계 → 정렬을 한 번에 수행하고 최종 결과만 저장", pipelineSchema());
         addTool(tools, "transform_file", "CSV 열 선택·제거·이름 변경 후 새 파일 생성", transformSchema());
         addTool(tools, "add_column_dataset", "기존 숫자 열에 상수를 더하거나 빼거나 곱하거나 나눠 새 열을 생성", schema("file", "string", "new_column", "string", "source_column", "string", "operation", "string", "value", "number"));
         addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
@@ -172,6 +173,7 @@ public final class Main {
             case "read_dataset_chunk" -> result = readDatasetChunk(a);
             case "sort_dataset" -> result = sortDataset(a);
             case "filter_dataset" -> result = filter(a);
+            case "pipeline_dataset" -> result = pipelineDataset(a);
             case "transform_file" -> result = transform(a);
             case "add_column_dataset" -> result = addColumnDataset(a);
             case "execute_code" -> result = executeCode(a);
@@ -183,7 +185,7 @@ public final class Main {
             default -> throw new IllegalArgumentException("Unknown tool: " + name);
         }
         if (Set.of("upload_dataset", "import_dataset_from_url", "delete_dataset", "analyze_dataset", "group_dataset",
-                "sort_dataset", "filter_dataset", "transform_file", "add_column_dataset").contains(name)) {
+                "sort_dataset", "filter_dataset", "pipeline_dataset", "transform_file", "add_column_dataset").contains(name)) {
             R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
         }
         ObjectNode wrapped = JSON.createObjectNode();
@@ -300,6 +302,27 @@ public final class Main {
             result.put("sort_runs", sorted.path("sort_runs").asInt());
             rememberOutput(generatedOutputs, sorted);
 
+            ObjectNode pipelineArgs = JSON.createObjectNode().put("file", filename);
+            pipelineArgs.putArray("filters").addObject()
+                .put("column", "score").put("operator", "gte").put("value", "5000");
+            pipelineArgs.put("condition_logic", "and");
+            ObjectNode pipelineGroup = pipelineArgs.putObject("group").put("group_column", "department");
+            ArrayNode pipelineAggregations = pipelineGroup.putArray("aggregations");
+            pipelineAggregations.addObject().put("operation", "count");
+            pipelineAggregations.addObject().put("operation", "sum").put("numeric_column", "score");
+            pipelineArgs.putObject("sort").put("column", "score_sum").put("sort_type", "numeric").put("order", "desc");
+            beforeHeap = usedHeap();
+            started = System.nanoTime();
+            ObjectNode pipelined = pipelineDataset(pipelineArgs);
+            addMeasurement(measurements, "pipeline_filter_group_sort", started, beforeHeap, usedHeap(), pipelined);
+            long pipelineRows = pipelined.path("output_rows").asLong(-1);
+            boolean pipelineSorted = isSortedCsv(ROOT.resolve(pipelined.path("output_file").asText()).normalize(),
+                "score_sum", "numeric", "desc");
+            result.put("pipeline_rows_actual", pipelineRows);
+            result.put("pipeline_sort_correct", pipelineSorted);
+            result.put("pipeline_correct", pipelineRows == 10 && pipelineSorted);
+            rememberOutput(generatedOutputs, pipelined);
+
             ObjectNode readArgs = JSON.createObjectNode().put("file", filename).put("offset", 0).put("limit", 10);
             beforeHeap = usedHeap();
             started = System.nanoTime();
@@ -311,6 +334,7 @@ public final class Main {
                 && result.path("filter_correct").asBoolean()
                 && result.path("group_count_correct").asBoolean()
                 && result.path("sort_correct").asBoolean()
+                && result.path("pipeline_correct").asBoolean()
                 && result.path("read_first_10_correct").asBoolean();
             result.put("all_checks_passed", allCorrect);
             result.put("heap_note", "heap_used_delta_bytes는 각 작업 직전/직후 샘플 차이이며 순간 최대 메모리 사용량이 아닙니다.");
@@ -1086,6 +1110,242 @@ public final class Main {
 
     private static final int SORT_CHUNK_ROWS = 5000;
 
+
+    private static ObjectNode pipelineSchema() {
+        ObjectNode s = JSON.createObjectNode();
+        s.put("type", "object");
+        ObjectNode p = s.putObject("properties");
+        p.putObject("file").put("type", "string");
+        ObjectNode filters = p.putObject("filters");
+        filters.put("type", "array");
+        filters.put("maxItems", 20);
+        ObjectNode condition = filters.putObject("items");
+        condition.put("type", "object");
+        ObjectNode cp = condition.putObject("properties");
+        cp.putObject("column").put("type", "string");
+        cp.putObject("operator").put("type", "string");
+        cp.putObject("value").put("type", "string");
+        ArrayNode cr = condition.putArray("required");
+        cr.add("column"); cr.add("operator"); cr.add("value");
+        condition.put("additionalProperties", false);
+        p.putObject("condition_logic").put("type", "string")
+            .set("enum", JSON.valueToTree(List.of("and", "or")));
+        ObjectNode group = p.putObject("group");
+        group.put("type", "object");
+        ObjectNode gp = group.putObject("properties");
+        gp.putObject("group_column").put("type", "string");
+        ObjectNode aggs = gp.putObject("aggregations");
+        aggs.put("type", "array");
+        aggs.put("minItems", 1); aggs.put("maxItems", 10);
+        ObjectNode agg = aggs.putObject("items");
+        agg.put("type", "object");
+        ObjectNode ap = agg.putObject("properties");
+        ap.putObject("operation").put("type", "string");
+        ap.putObject("numeric_column").put("type", "string");
+        ArrayNode ar = agg.putArray("required"); ar.add("operation");
+        agg.put("additionalProperties", false);
+        gp.putObject("decimal_places").put("type", "integer").put("minimum", 0).put("maximum", 12);
+        ArrayNode groupRequired = group.putArray("required");
+        groupRequired.add("group_column"); groupRequired.add("aggregations");
+        group.put("additionalProperties", false);
+        ObjectNode sort = p.putObject("sort");
+        sort.put("type", "object");
+        ObjectNode sp = sort.putObject("properties");
+        sp.putObject("column").put("type", "string");
+        sp.putObject("sort_type").put("type", "string").set("enum", JSON.valueToTree(List.of("text", "numeric")));
+        sp.putObject("order").put("type", "string").set("enum", JSON.valueToTree(List.of("asc", "desc")));
+        ArrayNode sr = sort.putArray("required"); sr.add("column"); sr.add("sort_type"); sr.add("order");
+        sort.put("additionalProperties", false);
+        ArrayNode required = s.putArray("required"); required.add("file");
+        s.put("additionalProperties", false);
+        return s;
+    }
+
+    private static ObjectNode pipelineDataset(JsonNode a) throws IOException {
+        Path input = readableDatasetFile(requiredText(a, "file"));
+        requireCsvSize(input);
+        JsonNode filters = a.path("filters");
+        JsonNode group = a.path("group");
+        JsonNode sort = a.path("sort");
+        if ((!filters.isArray() || filters.isEmpty()) && !group.isObject() && !sort.isObject()) {
+            throw new IllegalArgumentException("filters, group, sort 중 하나 이상을 지정해야 합니다.");
+        }
+        if (filters.isArray() && filters.size() > 20) {
+            throw new IllegalArgumentException("필터 조건은 최대 20개까지 지정할 수 있습니다.");
+        }
+        String logic = a.path("condition_logic").asText("and").toLowerCase(Locale.ROOT);
+        if (!Set.of("and", "or").contains(logic)) throw new IllegalArgumentException("condition_logic은 and 또는 or이어야 합니다.");
+
+        List<String> headers;
+        List<String[]> rows = new ArrayList<>();
+        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
+             CSVParser parser = format.parse(reader)) {
+            headers = parser.getHeaderNames();
+            validateCsvHeaders(headers);
+            for (CSVRecord record : parser) {
+                checkCancellation();
+                String[] row = new String[headers.size()];
+                for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
+                rows.add(row);
+                if (rows.size() > 250_000 || (long) rows.size() * headers.size() > 5_000_000)
+                    throw new IllegalArgumentException("pipeline_dataset 메모리 한도를 초과했습니다(최대 250,000행, 5,000,000셀). 더 큰 파일은 개별 도구를 사용하세요.");
+            }
+        }
+        long inputRows = rows.size();
+        ArrayNode steps = JSON.createArrayNode();
+
+        if (filters.isArray() && !filters.isEmpty()) {
+            int[] indexes = new int[filters.size()];
+            String[] operators = new String[filters.size()];
+            String[] values = new String[filters.size()];
+            for (int i = 0; i < filters.size(); i++) {
+                JsonNode condition = filters.get(i);
+                indexes[i] = headers.indexOf(requiredText(condition, "column"));
+                if (indexes[i] < 0) throw new IllegalArgumentException("필터 열을 찾을 수 없습니다.");
+                operators[i] = requiredText(condition, "operator");
+                values[i] = requiredText(condition, "value");
+            }
+            List<String[]> kept = new ArrayList<>(rows.size());
+            for (String[] row : rows) {
+                checkCancellation();
+                boolean match = "and".equals(logic);
+                for (int i = 0; i < indexes.length; i++) {
+                    boolean current = compare(row[indexes[i]].trim(), operators[i], values[i]);
+                    if ("and".equals(logic)) match &= current; else match |= current;
+                    if (("and".equals(logic) && !match) || ("or".equals(logic) && match)) break;
+                }
+                if (match) kept.add(row);
+            }
+            rows = kept;
+            ObjectNode step = steps.addObject();
+            step.put("name", "filter"); step.put("input_rows", inputRows); step.put("output_rows", rows.size());
+        }
+
+        if (group.isObject()) {
+            String groupColumn = requiredText(group, "group_column");
+            int groupIndex = headers.indexOf(groupColumn);
+            if (groupIndex < 0) throw new IllegalArgumentException("그룹 열을 찾을 수 없습니다: " + groupColumn);
+            JsonNode requested = group.path("aggregations");
+            if (!requested.isArray() || requested.isEmpty() || requested.size() > 10)
+                throw new IllegalArgumentException("group.aggregations는 1~10개여야 합니다.");
+            List<GroupAggregation> aggregations = new ArrayList<>();
+            Set<String> outputNames = new HashSet<>();
+            for (JsonNode item : requested) {
+                String operation = requiredText(item, "operation").toLowerCase(Locale.ROOT);
+                String numericColumn = item.path("numeric_column").asText("").trim();
+                if (!Set.of("count", "sum", "mean", "min", "max").contains(operation))
+                    throw new IllegalArgumentException("지원 집계: count, sum, mean, min, max");
+                if (!"count".equals(operation) && numericColumn.isBlank())
+                    throw new IllegalArgumentException("count 외 집계에는 numeric_column이 필요합니다.");
+                String outputName = "count".equals(operation) ? "count" : numericColumn + "_" + operation;
+                if (!outputNames.add(outputName)) throw new IllegalArgumentException("중복 집계 열: " + outputName);
+                GroupAggregation aggregation = new GroupAggregation(operation, numericColumn, outputName);
+                aggregation.valueIndex = numericColumn.isBlank() ? -1 : headers.indexOf(numericColumn);
+                if (!"count".equals(operation) && aggregation.valueIndex < 0)
+                    throw new IllegalArgumentException("숫자 열을 찾을 수 없습니다: " + numericColumn);
+                aggregations.add(aggregation);
+            }
+            Map<String, GroupAccumulator> grouped = new LinkedHashMap<>();
+            for (String[] row : rows) {
+                checkCancellation();
+                String key = row[groupIndex];
+                GroupAccumulator acc = grouped.get(key);
+                if (acc == null) {
+                    if (grouped.size() >= 1000) throw new IllegalArgumentException("그룹 수는 최대 1000개로 제한됩니다.");
+                    acc = new GroupAccumulator();
+                    grouped.put(key, acc);
+                }
+                acc.rows++;
+                for (GroupAggregation aggregation : aggregations) {
+                    if (aggregation.valueIndex < 0) continue;
+                    try {
+                        double value = Double.parseDouble(row[aggregation.valueIndex].trim());
+                        if (!Double.isFinite(value)) continue;
+                        NumericAccumulator metric = acc.metrics.computeIfAbsent(aggregation.outputName, ignored -> new NumericAccumulator());
+                        metric.sum += value; metric.min = Math.min(metric.min, value);
+                        metric.max = Math.max(metric.max, value); metric.count++;
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
+            int decimals = group.has("decimal_places") ? group.path("decimal_places").asInt(-1) : -1;
+            if (group.has("decimal_places") && (decimals < 0 || decimals > 12))
+                throw new IllegalArgumentException("decimal_places는 0~12 범위여야 합니다.");
+            List<String> groupedHeaders = new ArrayList<>(); groupedHeaders.add(groupColumn);
+            for (GroupAggregation aggregation : aggregations) groupedHeaders.add(aggregation.outputName);
+            List<String[]> groupedRows = new ArrayList<>(grouped.size());
+            for (Map.Entry<String, GroupAccumulator> entry : grouped.entrySet()) {
+                String[] row = new String[groupedHeaders.size()];
+                row[0] = entry.getKey();
+                for (int i = 0; i < aggregations.size(); i++) {
+                    GroupAggregation aggregation = aggregations.get(i);
+                    GroupAccumulator acc = entry.getValue();
+                    if ("count".equals(aggregation.operation)) row[i + 1] = Long.toString(acc.rows);
+                    else {
+                        NumericAccumulator metric = acc.metrics.get(aggregation.outputName);
+                        if (metric == null || metric.count == 0) row[i + 1] = "";
+                        else {
+                            double value = switch (aggregation.operation) {
+                                case "sum" -> metric.sum;
+                                case "mean" -> metric.sum / metric.count;
+                                case "min" -> metric.min;
+                                case "max" -> metric.max;
+                                default -> throw new IllegalStateException("Unsupported aggregation");
+                            };
+                            if (decimals >= 0) value = java.math.BigDecimal.valueOf(value)
+                                .setScale(decimals, java.math.RoundingMode.HALF_UP).doubleValue();
+                            row[i + 1] = Double.toString(value);
+                        }
+                    }
+                }
+                groupedRows.add(row);
+            }
+            ObjectNode step = steps.addObject();
+            step.put("name", "group"); step.put("input_rows", rows.size()); step.put("output_rows", groupedRows.size());
+            rows = groupedRows; headers = groupedHeaders;
+        }
+
+        if (sort.isObject()) {
+            String column = requiredText(sort, "column");
+            String sortType = requiredText(sort, "sort_type").toLowerCase(Locale.ROOT);
+            String order = requiredText(sort, "order").toLowerCase(Locale.ROOT);
+            if (!Set.of("text", "numeric").contains(sortType) || !Set.of("asc", "desc").contains(order))
+                throw new IllegalArgumentException("sort_type 또는 order가 올바르지 않습니다.");
+            int index = headers.indexOf(column);
+            if (index < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
+            if ("numeric".equals(sortType)) for (String[] row : rows) parseFiniteSortNumber(row[index]);
+            final int sortIndex = index;
+            rows.sort((left, right) -> compareSortValues(left[sortIndex], right[sortIndex], sortType, order));
+            ObjectNode step = steps.addObject();
+            step.put("name", "sort"); step.put("input_rows", rows.size()); step.put("output_rows", rows.size());
+        }
+
+        Path output = outputFile("pipeline-" + UUID.randomUUID() + ".csv");
+        try (Writer writer = new BufferedWriter(Files.newBufferedWriter(output, StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024);
+             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+            printer.printRecord(headers);
+            for (String[] row : rows) { checkCancellation(); printer.printRecord((Object[]) row); }
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(output); throw e;
+        }
+        ObjectNode result = JSON.createObjectNode();
+        result.put("success", true);
+        result.put("input_rows", inputRows);
+        result.put("output_rows", rows.size());
+        result.put("output_file", ROOT.relativize(output).toString());
+        result.set("columns", JSON.valueToTree(headers));
+        result.set("steps", steps);
+        ArrayNode preview = result.putArray("preview");
+        for (int i = 0; i < Math.min(10, rows.size()); i++) {
+            ArrayNode row = preview.addArray();
+            for (String value : rows.get(i)) row.add(value);
+        }
+        result.put("preview_rows", preview.size());
+        result.put("pipeline_mode", "in_memory_single_read_single_write");
+        return result;
+    }
+
     private static ObjectNode sortDataset(JsonNode a) throws IOException {
         Path input = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(input);
@@ -1096,6 +1356,12 @@ public final class Main {
             throw new IllegalArgumentException("sort_type은 text 또는 numeric이어야 합니다.");
         if (!Set.of("asc", "desc").contains(order))
             throw new IllegalArgumentException("order는 asc 또는 desc여야 합니다.");
+
+        // Keep small CSVs entirely in memory; retain external merge sort for larger inputs.
+        if (Files.size(input) <= 20L * 1024 * 1024) {
+            ObjectNode inMemory = sortDatasetInMemory(input, column, sortType, order);
+            if (inMemory != null) return inMemory;
+        }
 
         CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         Files.createDirectories(OUTPUT);
@@ -1177,6 +1443,51 @@ public final class Main {
                 });
             } catch (IOException ignored) { }
         }
+    }
+
+
+    private static ObjectNode sortDatasetInMemory(Path input, String column, String sortType, String order) throws IOException {
+        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        List<String> headers;
+        List<String[]> rows = new ArrayList<>();
+        try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
+             CSVParser parser = format.parse(reader)) {
+            headers = parser.getHeaderNames();
+            validateCsvHeaders(headers);
+            int index = headers.indexOf(column);
+            if (index < 0) throw new IllegalArgumentException("정렬 열을 찾을 수 없습니다: " + column);
+            for (CSVRecord record : parser) {
+                checkCancellation();
+                String[] row = new String[headers.size()];
+                for (int i = 0; i < row.length; i++) row[i] = i < record.size() ? record.get(i) : "";
+                if ("numeric".equals(sortType)) parseFiniteSortNumber(row[index]);
+                rows.add(row);
+                if (rows.size() > 250_000 || (long) rows.size() * headers.size() > 5_000_000) return null;
+            }
+        }
+        int index = headers.indexOf(column);
+        rows.sort((left, right) -> compareSortValues(left[index], right[index], sortType, order));
+        Path output = outputFile("sorted-" + UUID.randomUUID() + ".csv");
+        try (Writer writer = new BufferedWriter(Files.newBufferedWriter(output, StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024);
+             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+            printer.printRecord(headers);
+            for (String[] row : rows) { checkCancellation(); printer.printRecord((Object[]) row); }
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(output); throw e;
+        }
+        ObjectNode result = JSON.createObjectNode();
+        result.put("success", true);
+        result.put("output_file", ROOT.relativize(output).toString());
+        result.put("rows_sorted", rows.size());
+        result.put("output_rows", rows.size());
+        result.set("output_columns", JSON.valueToTree(headers));
+        result.put("column", column);
+        result.put("sort_type", sortType);
+        result.put("order", order);
+        result.put("sort_algorithm", "in_memory_sort");
+        result.put("sort_runs", 0);
+        return result;
     }
 
     private static Path writeSortRun(Path tempDir, List<String> headers, List<String[]> rows,

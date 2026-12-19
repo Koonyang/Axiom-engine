@@ -29,8 +29,9 @@ class ExternalSortDatasetTest {
         Path output = null;
         try {
             try (var writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
-                writer.write("id,score\n");
-                for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "\n");
+                writer.write("id,score,payload\n");
+                String payload = "x".repeat(2200);
+                for (int i = 0; i < 10025; i++) writer.write(i + "," + (i % 11) + "," + payload + "\n");
             }
 
             ObjectNode result = invokeSort(input, "score", "numeric", "desc");
@@ -85,6 +86,31 @@ class ExternalSortDatasetTest {
                 for (CSVRecord row : parser) ids.add(row.get("id"));
             }
             assertEquals(List.of("1", "2", "0", "3", "4"), ids);
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
+
+    @Test
+    void smallCsvUsesInMemorySortWithoutExternalRuns() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        Path input = Files.createTempFile(Path.of("data/input"), "memory-sort-", ".csv");
+        Path output = null;
+        try {
+            Files.writeString(input, "id,score\n0,3\n1,1\n2,2\n3,1\n", StandardCharsets.UTF_8);
+            ObjectNode result = invokeSort(input, "score", "numeric", "asc");
+            assertEquals("in_memory_sort", result.path("sort_algorithm").asText());
+            assertEquals(0, result.path("sort_runs").asInt());
+            output = Path.of(result.path("output_file").asText());
+            List<String> ids = new ArrayList<>();
+            try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
+                 CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+                for (CSVRecord row : parser) ids.add(row.get("id"));
+            }
+            assertEquals(List.of("1", "3", "2", "0"), ids);
         } finally {
             Files.deleteIfExists(input);
             if (output != null) Files.deleteIfExists(output);

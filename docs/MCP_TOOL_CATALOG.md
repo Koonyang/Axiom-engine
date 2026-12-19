@@ -94,3 +94,20 @@ Example compact result shape:
 - CSV input and output files can be persisted through the configured S3-compatible object store.
 - Async task records and MCP HTTP sessions remain in-memory and are not durable across server restarts.
 - Tool schemas are provided by the MCP server at runtime; clients should refresh their tool list after reconnecting or upgrading.
+
+
+## `pipeline_dataset`
+
+Runs a combined CSV workflow with one source read and one final output write. Supported stages execute in this order: `filters` → `group` → `sort`. At least one stage is required.
+
+- Required: `file: string`.
+- Optional `filters: array` (up to 20 predicates); each predicate requires `column`, `operator`, and string `value`.
+- Optional `condition_logic: "and" | "or"` (default `and`).
+- Optional `group: object` with `group_column`, 1–10 `aggregations`, and optional `decimal_places` (0–12).
+- Supported aggregation operations: `count`, `sum`, `mean`, `min`, `max`.
+- Optional `sort: object` with `column`, `sort_type: "text" | "numeric"`, and `order: "asc" | "desc"`.
+- The source is parsed once; intermediate stages operate on in-memory rows. Only the final result is written to CSV. Response includes stage row counts, final columns, and up to 10 preview rows.
+
+## Adaptive sorting
+
+`sort_dataset` sorts inputs up to 20 MiB in memory and uses external merge sort above that threshold. The in-memory path is additionally bounded to 250,000 rows and 5,000,000 cells; larger inputs fall back to external merge sort. Both paths preserve source order for equal sort keys.
