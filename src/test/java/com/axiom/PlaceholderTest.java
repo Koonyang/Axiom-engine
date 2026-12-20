@@ -272,6 +272,58 @@ class PlaceholderTest {
 
 
     @Test
+    void readsIndexedCsvPagesWithQuotedNewlinesAndEscapedQuotes() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-indexed-page-", ".csv");
+        try {
+            Files.writeString(csv,
+                "id,note\r\n1,first\r\n2,\"two lines\ninside\"\r\n3,\"say \"\"hi\"\"\"\r\n4,끝\r\n",
+                StandardCharsets.UTF_8);
+            Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+            read.setAccessible(true);
+            JsonNode secondArgs = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString()).put("offset", 1).put("limit", 2);
+            JsonNode second = (JsonNode) read.invoke(null, secondArgs);
+            assertEquals(2, second.path("returned").asInt());
+            assertEquals("two lines\ninside", second.path("rows").get(0).get(1).asText());
+            assertEquals("say \"hi\"", second.path("rows").get(1).get(1).asText());
+            assertTrue(second.path("has_more").asBoolean());
+            assertEquals(4, second.path("total_rows").asInt());
+            JsonNode lastArgs = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString()).put("offset", 3).put("limit", 2);
+            JsonNode last = (JsonNode) read.invoke(null, lastArgs);
+            assertEquals("끝", last.path("rows").get(0).get(1).asText());
+            assertFalse(last.path("has_more").asBoolean());
+        } finally {
+            Files.deleteIfExists(csv);
+        }
+    }
+
+    @Test
+    void invalidatesCsvPageIndexWhenFileChanges() throws Exception {
+        Path inputDir = Path.of("data/input");
+        Files.createDirectories(inputDir);
+        Path csv = Files.createTempFile(inputDir, "csv-index-invalidation-", ".csv");
+        try {
+            Files.writeString(csv, "id,name\n1,Ada\n2,Bob\n", StandardCharsets.UTF_8);
+            Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
+            read.setAccessible(true);
+            JsonNode args = JSON.createObjectNode()
+                .put("file", csv.getFileName().toString()).put("offset", 1).put("limit", 2);
+            JsonNode first = (JsonNode) read.invoke(null, args);
+            assertEquals("Bob", first.path("rows").get(0).get(1).asText());
+            Thread.sleep(5);
+            Files.writeString(csv, "id,name\n1,Ada\n2,Bea\n3,Cal\n", StandardCharsets.UTF_8);
+            JsonNode changed = (JsonNode) read.invoke(null, args);
+            assertEquals("Bea", changed.path("rows").get(0).get(1).asText());
+            assertEquals(3, changed.path("total_rows").asInt());
+        } finally {
+            Files.deleteIfExists(csv);
+        }
+    }
+
+    @Test
     void sortsCsvNumericallyWithoutChangingSource() throws Exception {
         Path inputDir = Path.of("data/input");
         Files.createDirectories(inputDir);
