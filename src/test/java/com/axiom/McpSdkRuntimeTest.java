@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class McpSdkRuntimeTest {
     @Test
-    void registersAxiomToolsThroughOfficialSdkWithInputSchemas() {
+    void registersAxiomToolsThroughOfficialSdkWithInputSchemas() throws Exception {
         McpSyncServer server = McpSdkRuntime.createStdioServer(
             new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream());
         try {
