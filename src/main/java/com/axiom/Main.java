@@ -1264,7 +1264,7 @@ public final class Main {
         long modified = Files.getLastModifiedTime(canonical).to(java.util.concurrent.TimeUnit.NANOSECONDS);
         String key = canonical.toString();
         CsvPageIndex cached = CSV_PAGE_INDEXES.get(key);
-        if (cached != null && cached.fileSize() == size && cached.modifiedMillis() == modified)
+        if (cached != null && cached.fileSize() == size && cached.modifiedNanos() == modified)
             return cached;
 
         List<Long> checkpoints = new ArrayList<>();
