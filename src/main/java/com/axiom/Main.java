@@ -1297,7 +1297,7 @@ public final class Main {
             input.seek(start);
             while (input.getFilePointer() < end) {
                 int value = input.read();
-                if (value != '\\r' && value != '\\n') return false;
+                if (value != '\r' && value != '\n') return false;
             }
             return true;
         } finally {
