@@ -63,6 +63,13 @@ final class R2StorageSync {
                 if (!filename.isBlank()) upload(s3, input.resolve(safeFilename(filename)), "input/" + filename);
                 return;
             }
+            if ("benchmark_dataset".equals(toolName)) {
+                // benchmark_dataset normally deletes temporary outputs; when retention is enabled,
+                // it exposes the retained artifact under sort_output_file rather than output_file.
+                String retainedOutput = result.path("sort_output_file").asText("");
+                if (!retainedOutput.isBlank()) uploadOutput(s3, retainedOutput, output);
+                return;
+            }
             String outputFile = result.path("output_file").asText("");
             if (!outputFile.isBlank()) {
                 Path file = Path.of(outputFile).toAbsolutePath().normalize();
@@ -75,6 +82,16 @@ final class R2StorageSync {
         } catch (RuntimeException e) {
             throw new IOException("외부 CSV 저장소 동기화에 실패했습니다: " + safe(e), e);
         }
+    }
+
+
+    private static void uploadOutput(S3Client s3, String outputFile, Path output) throws IOException {
+        Path file = Path.of(outputFile).toAbsolutePath().normalize();
+        Path outputRoot = output.toAbsolutePath().normalize();
+        if (!file.startsWith(outputRoot) || !file.getParent().equals(outputRoot)) {
+            throw new IOException("외부 저장소에 동기화할 출력 경로가 허용 범위를 벗어났습니다.");
+        }
+        upload(s3, file, "output/" + file.getFileName());
     }
 
     private static void restorePrefix(S3Client s3, Path root, String prefix) throws IOException {
