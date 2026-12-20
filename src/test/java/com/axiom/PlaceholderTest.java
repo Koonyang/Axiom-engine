@@ -380,7 +380,7 @@ class PlaceholderTest {
         var tasksField = Main.class.getDeclaredField("TASKS");
         tasksField.setAccessible(true);
         @SuppressWarnings("unchecked")
-        Map<String, Future<JsonNode>> tasks = (Map<String, Future<JsonNode>>) tasksField.get(null);
+        Map<String, java.util.concurrent.Future<JsonNode>> tasks = (Map<String, java.util.concurrent.Future<JsonNode>>) tasksField.get(null);
         String taskId = "cancel-test-" + java.util.UUID.randomUUID();
         tasks.put(taskId, future);
         Thread worker = new Thread(future, "axiom-cancel-test");
@@ -413,7 +413,7 @@ class PlaceholderTest {
         var tasksField = Main.class.getDeclaredField("TASKS");
         tasksField.setAccessible(true);
         @SuppressWarnings("unchecked")
-        Map<String, Future<JsonNode>> tasks = (Map<String, Future<JsonNode>>) tasksField.get(null);
+        Map<String, java.util.concurrent.Future<JsonNode>> tasks = (Map<String, java.util.concurrent.Future<JsonNode>>) tasksField.get(null);
         String taskId = "completed-cancel-test-" + java.util.UUID.randomUUID();
         tasks.put(taskId, future);
         try {
