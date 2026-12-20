@@ -1194,7 +1194,7 @@ public final class Main {
         final Map<String, NumericAccumulator> metrics = new HashMap<>();
     }
 
-    private record CsvPageIndex(long fileSize, long modifiedMillis,
+    private record CsvPageIndex(long fileSize, long modifiedNanos,
                                 List<Long> checkpoints, long rowCount) {}
 
     private static ObjectNode readDatasetChunk(JsonNode a) throws IOException {
@@ -1261,7 +1261,7 @@ public final class Main {
     private static CsvPageIndex getCsvPageIndex(Path file) throws IOException {
         Path canonical = file.toRealPath();
         long size = Files.size(canonical);
-        long modified = Files.getLastModifiedTime(canonical).toMillis();
+        long modified = Files.getLastModifiedTime(canonical).to(java.util.concurrent.TimeUnit.NANOSECONDS);
         String key = canonical.toString();
         CsvPageIndex cached = CSV_PAGE_INDEXES.get(key);
         if (cached != null && cached.fileSize() == size && cached.modifiedMillis() == modified)
@@ -1277,7 +1277,7 @@ public final class Main {
                 long next = findCsvRecordEnd(input, recordStart, size);
                 if (next <= recordStart) break;
                 // Apache Commons CSV ignores physically empty lines by default.
-                if (next - recordStart > 1 || inputByteAt(input, recordStart) != '\n') {
+                if (!isEmptyCsvRecord(input, recordStart, next)) {
                     if (rowCount % CSV_PAGE_INDEX_STRIDE == 0) checkpoints.add(recordStart);
                     rowCount++;
                 }
@@ -1289,6 +1289,20 @@ public final class Main {
             CSV_PAGE_INDEXES.remove(CSV_PAGE_INDEXES.keySet().iterator().next());
         CSV_PAGE_INDEXES.put(key, built);
         return built;
+    }
+
+    private static boolean isEmptyCsvRecord(RandomAccessFile input, long start, long end) throws IOException {
+        long current = input.getFilePointer();
+        try {
+            input.seek(start);
+            while (input.getFilePointer() < end) {
+                int value = input.read();
+                if (value != '\\r' && value != '\\n') return false;
+            }
+            return true;
+        } finally {
+            input.seek(current);
+        }
     }
 
     private static int inputByteAt(RandomAccessFile input, long position) throws IOException {
