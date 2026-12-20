@@ -64,6 +64,7 @@ public final class Main {
         addTool(tools, "delete_dataset", "서버 입력 폴더의 CSV 파일 삭제", schema("file", "string"));
         addTool(tools, "delete_output_dataset", "data/output 폴더의 처리 결과 CSV 파일 삭제", schema("file", "string"));
         addTool(tools, "inspect_output_storage", "로컬 출력 폴더와 Tigris 출력 객체의 파일 수·총용량·파일별 수정 시각을 읽기 전용으로 조회", schema());
+        addTool(tools, "preview_output_cleanup", "Tigris 원본 수정 시각 기준으로 오래된 출력 파일의 삭제 후보와 회수 가능 용량을 미리 조회 (실제 삭제 없음)", cleanupPreviewSchema());
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
         addTool(tools, "benchmark_dataset", "서버 내부 합성 CSV 성능·정확성 검증 (5/20/25 MiB, wide_columns로 최대 256열)", benchmarkSchema());
         addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다.", groupSchema());
@@ -98,6 +99,18 @@ public final class Main {
         for (int i = 0; i < pairs.length; i += 2) props.putObject(pairs[i]).put("type", pairs[i + 1]);
         ArrayNode req = s.putArray("required");
         for (int i = 0; i < pairs.length; i += 2) req.add(pairs[i]);
+        s.put("additionalProperties", false);
+        return s;
+    }
+
+    private static ObjectNode cleanupPreviewSchema() {
+        ObjectNode s = JSON.createObjectNode();
+        s.put("type", "object");
+        ObjectNode properties = s.putObject("properties");
+        properties.putObject("older_than_days").put("type", "integer")
+            .put("minimum", 1).put("maximum", 3650)
+            .put("description", "이 일수보다 오래된 Tigris 출력 객체만 삭제 후보로 표시합니다. 실제 삭제는 하지 않습니다.");
+        s.putArray("required").add("older_than_days");
         s.put("additionalProperties", false);
         return s;
     }
@@ -211,6 +224,7 @@ public final class Main {
             case "delete_dataset" -> result = deleteDataset(a);
             case "delete_output_dataset" -> result = deleteOutputDataset(a);
             case "inspect_output_storage" -> result = R2StorageSync.inspectOutputStorage(OUTPUT);
+            case "preview_output_cleanup" -> result = R2StorageSync.previewOutputCleanup(OUTPUT, requiredInt(a, "older_than_days"));
             case "analyze_dataset" -> result = analyze(a);
             case "benchmark_dataset" -> result = benchmarkDataset(a);
             case "group_dataset" -> result = groupDataset(a);
@@ -2291,6 +2305,13 @@ public final class Main {
         if (!p.startsWith(OUTPUT) || Files.isSymbolicLink(p))
             throw new IllegalArgumentException("잘못된 출력 경로 또는 심볼릭 링크입니다.");
         return p;
+    }
+
+    private static int requiredInt(JsonNode n, String key) {
+        JsonNode value = n.get(key);
+        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt())
+            throw new IllegalArgumentException("필수 정수 누락 또는 범위 초과: " + key);
+        return value.asInt();
     }
 
     private static String requiredText(JsonNode n, String key) {

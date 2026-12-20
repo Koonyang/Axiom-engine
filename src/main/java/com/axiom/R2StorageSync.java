@@ -16,6 +16,10 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.nio.file.*;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.logging.Logger;
 
@@ -171,6 +175,82 @@ final class R2StorageSync {
         } catch (RuntimeException e) {
             throw new IOException("Tigris 출력 파일 목록을 조회하지 못했습니다: " + safe(e), e);
         }
+        return result;
+    }
+
+
+    /**
+     * Read-only cleanup preview. Tigris object timestamps are authoritative because
+     * restored local files receive new local modification times after each restart.
+     */
+    static ObjectNode previewOutputCleanup(Path output, int olderThanDays) throws IOException {
+        if (olderThanDays < 1 || olderThanDays > 3650)
+            throw new IllegalArgumentException("older_than_days는 1~3650 사이여야 합니다.");
+        ObjectNode result = JSON.createObjectNode();
+        result.put("success", true);
+        result.put("preview_only", true);
+        result.put("older_than_days", olderThanDays);
+        Instant cutoff = Instant.now().minus(Duration.ofDays(olderThanDays));
+        result.put("cutoff", cutoff.toString());
+
+        Map<String, Long> localFiles = new HashMap<>();
+        if (Files.isDirectory(output)) {
+            try (var paths = Files.list(output)) {
+                for (Path path : paths.filter(Files::isRegularFile).toList())
+                    localFiles.put(path.getFileName().toString(), Files.size(path));
+            }
+        }
+
+        ArrayNode candidates = result.putArray("candidates");
+        if (!configured()) {
+            result.put("storage_configured", false);
+            result.put("candidate_count", 0);
+            result.put("tigris_reclaimable_bytes", 0);
+            result.put("local_reclaimable_bytes", 0);
+            result.put("note", "Tigris가 설정되지 않아 삭제 후보를 계산하지 않았습니다.");
+            return result;
+        }
+        result.put("storage_configured", true);
+        long candidateCount = 0;
+        long remoteBytes = 0;
+        long localBytes = 0;
+        try (S3Client s3 = client()) {
+            String token = null;
+            do {
+                ListObjectsV2Request.Builder request = ListObjectsV2Request.builder()
+                    .bucket(required("AXIOM_S3_BUCKET")).prefix("output/").maxKeys(1000);
+                if (token != null) request.continuationToken(token);
+                ListObjectsV2Response page = s3.listObjectsV2(request.build());
+                for (S3Object object : page.contents()) {
+                    String key = object.key();
+                    String filename = key.substring("output/".length());
+                    if (filename.isBlank() || filename.contains("/")) continue;
+                    Instant modified = object.lastModified() == null ? null : object.lastModified();
+                    if (modified == null || !modified.isBefore(cutoff)) continue;
+                    candidateCount++;
+                    remoteBytes += object.size();
+                    Long localSize = localFiles.get(filename);
+                    if (localSize != null) localBytes += localSize;
+                    if (candidates.size() < 500) {
+                        ObjectNode item = candidates.addObject();
+                        item.put("name", filename);
+                        item.put("tigris_bytes", object.size());
+                        item.put("tigris_last_modified", modified.toString());
+                        item.put("local_present", localSize != null);
+                        if (localSize != null) item.put("local_bytes", localSize);
+                    }
+                }
+                token = page.isTruncated() ? page.nextContinuationToken() : null;
+            } while (token != null);
+        } catch (RuntimeException e) {
+            throw new IOException("Tigris 삭제 후보를 조회하지 못했습니다: " + safe(e), e);
+        }
+        result.put("candidate_count", candidateCount);
+        result.put("listed_candidates", candidates.size());
+        result.put("truncated", candidateCount > candidates.size());
+        result.put("tigris_reclaimable_bytes", remoteBytes);
+        result.put("local_reclaimable_bytes", localBytes);
+        result.put("deletion_performed", false);
         return result;
     }
 
