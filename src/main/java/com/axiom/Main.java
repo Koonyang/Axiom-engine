@@ -2295,6 +2295,13 @@ public final class Main {
         return p;
     }
 
+    private static int requiredInt(JsonNode n, String key) {
+        JsonNode value = n.get(key);
+        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt())
+            throw new IllegalArgumentException("필수 정수 누락 또는 범위 초과: " + key);
+        return value.asInt();
+    }
+
     private static String requiredText(JsonNode n, String key) {
         JsonNode v = n.get(key);
         if (v == null || v.isNull() || !v.isValueNode() || v.asText().isBlank())
