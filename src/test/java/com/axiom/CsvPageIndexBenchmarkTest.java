@@ -52,9 +52,9 @@ class CsvPageIndexBenchmarkTest {
 
                 long coldStarted = System.nanoTime();
                 ObjectNode cold = indexedRead(input, offsets[2]);
-                long coldMs = elapsedMs(coldStarted);
+                long coldMs = elapsedMicros(coldStarted);
                 assertEquals(PAGE_SIZE, cold.path("returned").asInt());
-                workload.put("cold_index_build_and_tail_read_ms", coldMs);
+                workload.put("cold_index_build_and_tail_read_us", coldMs);
 
                 ArrayNode pages = workload.putArray("pages");
                 for (long offset : offsets) {
@@ -70,26 +70,26 @@ class CsvPageIndexBenchmarkTest {
                     for (int i = 0; i < REPEATS; i++) {
                         long started = System.nanoTime();
                         ObjectNode actual = indexedRead(input, offset);
-                        indexedTimes.add(elapsedMs(started));
+                        indexedTimes.add(elapsedMicros(started));
                         assertEquals(baselineRows, actual.path("rows"));
 
                         started = System.nanoTime();
                         ArrayNode baseline = baselineRead(input, offset);
-                        baselineTimes.add(elapsedMs(started));
+                        baselineTimes.add(elapsedMicros(started));
                         assertEquals(baselineRows, baseline);
                     }
                     long indexedMedian = median(indexedTimes);
                     long baselineMedian = median(baselineTimes);
-                    page.put("indexed_warm_median_ms", indexedMedian);
-                    page.put("full_scan_median_ms", baselineMedian);
+                    page.put("indexed_warm_median_us", indexedMedian);
+                    page.put("full_scan_median_us", baselineMedian);
                     page.put("speedup_ratio", indexedMedian == 0 ? 0.0 : (double) baselineMedian / indexedMedian);
                 }
                 System.out.printf("CSV page index benchmark %dMiB (%d rows), cold-index=%dms%n",
                     targetMiB, totalRows, coldMs);
                 for (JsonNode page : pages) {
                     System.out.printf("  offset=%d indexed=%dms baseline=%dms ratio=%.2fx%n",
-                        page.path("offset").asLong(), page.path("indexed_warm_median_ms").asLong(),
-                        page.path("full_scan_median_ms").asLong(), page.path("speedup_ratio").asDouble());
+                        page.path("offset").asLong(), page.path("indexed_warm_median_us").asLong(),
+                        page.path("full_scan_median_us").asLong(), page.path("speedup_ratio").asDouble());
                 }
             } finally {
                 Files.deleteIfExists(input);
@@ -154,8 +154,8 @@ class CsvPageIndexBenchmarkTest {
         }
     }
 
-    private static long elapsedMs(long started) {
-        return (System.nanoTime() - started) / 1_000_000;
+    private static long elapsedMicros(long started) {
+        return (System.nanoTime() - started) / 1_000;
     }
 
     private static long median(List<Long> values) {
