@@ -226,7 +226,7 @@ public final class Main {
             case "cancel_task" -> result = cancel(a);
             default -> throw new IllegalArgumentException("Unknown tool: " + name);
         }
-        if (Set.of("upload_dataset", "import_dataset_from_url", "delete_dataset", "delete_output_dataset", "analyze_dataset", "group_dataset",
+        if (Set.of("upload_dataset", "import_dataset_from_url", "delete_dataset", "delete_output_dataset", "benchmark_dataset", "analyze_dataset", "group_dataset",
                 "sort_dataset", "filter_dataset", "pipeline_dataset", "transform_file", "add_column_dataset").contains(name)) {
             R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
         }
