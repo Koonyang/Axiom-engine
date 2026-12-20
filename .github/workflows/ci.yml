@@ -29,7 +29,7 @@ jobs:
           for report in \
             build/benchmark-results.json \
             build/external-sort-benchmark-results.json \
-            build/pipeline-benchmark-results.json \\
+            build/pipeline-benchmark-results.json \
             build/csv-page-index-benchmark-results.json; do
             if [ -f "$report" ]; then
               echo "### $report" >> "$GITHUB_STEP_SUMMARY"
