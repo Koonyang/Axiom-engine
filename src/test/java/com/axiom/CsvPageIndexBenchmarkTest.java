@@ -132,11 +132,11 @@ class CsvPageIndexBenchmarkTest {
         long targetBytes = targetMiB * 1024L * 1024L;
         String payload = "p".repeat(96);
         try (var writer = Files.newBufferedWriter(input, StandardCharsets.UTF_8)) {
-            writer.write("id,department,score,payload\\n");
-            long bytes = "id,department,score,payload\\n".length();
+            writer.write("id,department,score,payload\n");
+            long bytes = "id,department,score,payload\n".length();
             long row = 0;
             while (bytes < targetBytes) {
-                String line = row + ",D" + (row % 10) + "," + (row % 10000) + "," + payload + "\\n";
+                String line = row + ",D" + (row % 10) + "," + (row % 10000) + "," + payload + "\n";
                 writer.write(line);
                 bytes += line.length();
                 row++;
