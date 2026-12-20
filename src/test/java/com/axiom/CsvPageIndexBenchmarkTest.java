@@ -84,10 +84,10 @@ class CsvPageIndexBenchmarkTest {
                     page.put("full_scan_median_us", baselineMedian);
                     page.put("speedup_ratio", indexedMedian == 0 ? 0.0 : (double) baselineMedian / indexedMedian);
                 }
-                System.out.printf("CSV page index benchmark %dMiB (%d rows), cold-index=%dms%n",
+                System.out.printf("CSV page index benchmark %dMiB (%d rows), cold-index=%dus%n",
                     targetMiB, totalRows, coldMs);
                 for (JsonNode page : pages) {
-                    System.out.printf("  offset=%d indexed=%dms baseline=%dms ratio=%.2fx%n",
+                    System.out.printf("  offset=%d indexed=%dus baseline=%dus ratio=%.2fx%n",
                         page.path("offset").asLong(), page.path("indexed_warm_median_us").asLong(),
                         page.path("full_scan_median_us").asLong(), page.path("speedup_ratio").asDouble());
                 }
