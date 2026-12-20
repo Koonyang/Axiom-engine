@@ -11,6 +11,9 @@ import software.amazon.awssdk.services.s3.model.*;
 
 import java.io.IOException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.nio.file.*;
 import java.util.List;
@@ -92,6 +95,84 @@ final class R2StorageSync {
         }
     }
 
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /**
+     * Read-only inventory of local output cache and durable object-store output.
+     * No object contents are downloaded and no files are modified.
+     */
+    static ObjectNode inspectOutputStorage(Path output) throws IOException {
+        ObjectNode result = JSON.createObjectNode();
+        ObjectNode local = result.putObject("local");
+        ArrayNode localFiles = local.putArray("files");
+        long localCount = 0;
+        long localBytes = 0;
+        if (Files.isDirectory(output)) {
+            try (var paths = Files.list(output)) {
+                for (Path path : paths.filter(Files::isRegularFile).toList()) {
+                    long size = Files.size(path);
+                    localCount++;
+                    localBytes += size;
+                    if (localFiles.size() < 100) {
+                        ObjectNode item = localFiles.addObject();
+                        item.put("name", path.getFileName().toString());
+                        item.put("bytes", size);
+                        item.put("last_modified", Files.getLastModifiedTime(path).toInstant().toString());
+                    }
+                }
+            }
+        }
+        local.put("file_count", localCount);
+        local.put("total_bytes", localBytes);
+        local.put("listed_files", localFiles.size());
+        local.put("truncated", localCount > localFiles.size());
+
+        ObjectNode remote = result.putObject("tigris");
+        ArrayNode remoteFiles = remote.putArray("files");
+        if (!configured()) {
+            remote.put("configured", false);
+            remote.put("file_count", 0);
+            remote.put("total_bytes", 0);
+            remote.put("listed_files", 0);
+            remote.put("truncated", false);
+            return result;
+        }
+        remote.put("configured", true);
+        try (S3Client s3 = client()) {
+            String token = null;
+            long count = 0;
+            long bytes = 0;
+            do {
+                ListObjectsV2Request.Builder request = ListObjectsV2Request.builder()
+                    .bucket(required("AXIOM_S3_BUCKET")).prefix("output/").maxKeys(1000);
+                if (token != null) request.continuationToken(token);
+                ListObjectsV2Response page = s3.listObjectsV2(request.build());
+                for (S3Object object : page.contents()) {
+                    String key = object.key();
+                    String filename = key.substring("output/".length());
+                    if (filename.isBlank() || filename.contains("/")) continue;
+                    count++;
+                    bytes += object.size();
+                    if (remoteFiles.size() < 100) {
+                        ObjectNode item = remoteFiles.addObject();
+                        item.put("name", filename);
+                        item.put("bytes", object.size());
+                        if (object.lastModified() != null)
+                            item.put("last_modified", object.lastModified().toString());
+                    }
+                }
+                token = page.isTruncated() ? page.nextContinuationToken() : null;
+            } while (token != null);
+            remote.put("file_count", count);
+            remote.put("total_bytes", bytes);
+            remote.put("listed_files", remoteFiles.size());
+            remote.put("truncated", count > remoteFiles.size());
+        } catch (RuntimeException e) {
+            throw new IOException("Tigris 출력 파일 목록을 조회하지 못했습니다: " + safe(e), e);
+        }
+        return result;
+    }
 
     private static void uploadOutput(S3Client s3, String outputFile, Path output) throws IOException {
         Path file = Path.of(outputFile).toAbsolutePath().normalize();

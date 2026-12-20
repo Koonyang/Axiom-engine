@@ -63,6 +63,7 @@ public final class Main {
         addTool(tools, "import_dataset_from_url", "공개 GitHub Raw URL에서 CSV를 서버로 직접 가져오기 (최대 25 MiB)", schema("file", "string", "url", "string"));
         addTool(tools, "delete_dataset", "서버 입력 폴더의 CSV 파일 삭제", schema("file", "string"));
         addTool(tools, "delete_output_dataset", "data/output 폴더의 처리 결과 CSV 파일 삭제", schema("file", "string"));
+        addTool(tools, "inspect_output_storage", "로컬 출력 폴더와 Tigris 출력 객체의 파일 수·총용량·파일별 수정 시각을 읽기 전용으로 조회", schema());
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
         addTool(tools, "benchmark_dataset", "서버 내부 합성 CSV 성능·정확성 검증 (5/20/25 MiB, wide_columns로 최대 256열)", benchmarkSchema());
         addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다.", groupSchema());
@@ -209,6 +210,7 @@ public final class Main {
             case "import_dataset_from_url" -> result = importDatasetFromUrl(a);
             case "delete_dataset" -> result = deleteDataset(a);
             case "delete_output_dataset" -> result = deleteOutputDataset(a);
+            case "inspect_output_storage" -> result = R2StorageSync.inspectOutputStorage(OUTPUT);
             case "analyze_dataset" -> result = analyze(a);
             case "benchmark_dataset" -> result = benchmarkDataset(a);
             case "group_dataset" -> result = groupDataset(a);
