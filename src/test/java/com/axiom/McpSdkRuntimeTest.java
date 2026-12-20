@@ -23,6 +23,7 @@ class McpSdkRuntimeTest {
             assertTrue(names.containsAll(Set.of(
                 "calculate", "matrix_operation", "upload_dataset", "delete_dataset",
                 "analyze_dataset", "benchmark_dataset", "group_dataset", "read_dataset_chunk",
+                "inspect_output_storage", "preview_output_cleanup",
                 "sort_dataset", "filter_dataset", "transform_file", "add_column_dataset",
                 "submit_batch", "get_task_status", "get_task_result", "acknowledge_task", "cancel_task")));
 
@@ -32,6 +33,16 @@ class McpSdkRuntimeTest {
             assertEquals("object", group.inputSchema().get("type"));
             assertTrue(group.inputSchema().containsKey("properties"));
             assertFalse(group.inputSchema().isEmpty());
+
+            McpSchema.Tool cleanup = tools.stream()
+                .filter(tool -> tool.name().equals("preview_output_cleanup"))
+                .findFirst().orElseThrow();
+            @SuppressWarnings("unchecked")
+            var cleanupProperties = (java.util.Map<String, Object>) cleanup.inputSchema().get("properties");
+            @SuppressWarnings("unchecked")
+            var ageSchema = (java.util.Map<String, Object>) cleanupProperties.get("older_than_days");
+            assertEquals(30, ageSchema.get("default"));
+            assertFalse(((java.util.List<?>) cleanup.inputSchema().get("required")).contains("older_than_days"));
         } finally {
             server.closeGracefully();
         }
