@@ -14,12 +14,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.nio.file.*;
 import java.util.List;
+import java.util.logging.Logger;
 
 /**
  * Optional durable CSV storage backed by an S3-compatible object store such as Cloudflare R2.
  * The local data/input and data/output directories remain the working cache.
  */
 final class R2StorageSync {
+    private static final Logger LOGGER = Logger.getLogger(R2StorageSync.class.getName());
     private static final long MAX_OBJECT_BYTES = 25L * 1024 * 1024;
     private static final List<String> REQUIRED = List.of(
         "AXIOM_S3_ENDPOINT", "AXIOM_S3_BUCKET", "AXIOM_S3_ACCESS_KEY", "AXIOM_S3_SECRET_KEY"
@@ -30,8 +32,12 @@ final class R2StorageSync {
     static void restore(Path input, Path output) throws IOException {
         if (!configured()) return;
         try (S3Client s3 = client()) {
-            restorePrefix(s3, input, "input/");
-            restorePrefix(s3, output, "output/");
+            RestoreStats inputStats = restorePrefix(s3, input, "input/");
+            RestoreStats outputStats = restorePrefix(s3, output, "output/");
+            LOGGER.info(() -> "Axiom storage restore complete: input_files=" + inputStats.files()
+                + ", input_bytes=" + inputStats.bytes()
+                + ", output_files=" + outputStats.files()
+                + ", output_bytes=" + outputStats.bytes());
         } catch (RuntimeException e) {
             throw new IOException("외부 CSV 저장소에서 파일을 복구하지 못했습니다: " + safe(e), e);
         }
@@ -43,18 +49,20 @@ final class R2StorageSync {
             if ("delete_output_dataset".equals(toolName)) {
                 String filename = result.path("deleted").asText("");
                 if (filename.startsWith("data/output/")) {
+                    String key = "output/" + safeFilename(filename.substring("data/output/".length()));
                     s3.deleteObject(DeleteObjectRequest.builder()
-                        .bucket(required("AXIOM_S3_BUCKET"))
-                        .key("output/" + safeFilename(filename.substring("data/output/".length())))
-                        .build());
+                        .bucket(required("AXIOM_S3_BUCKET")).key(key).build());
+                    LOGGER.info(() -> "Axiom storage delete complete: key=" + key);
                 }
                 return;
             }
             if ("delete_dataset".equals(toolName)) {
                 String filename = result.path("deleted").asText("");
                 if (!filename.isBlank()) {
+                    String key = "input/" + safeFilename(filename);
                     s3.deleteObject(DeleteObjectRequest.builder()
-                        .bucket(required("AXIOM_S3_BUCKET")).key("input/" + safeFilename(filename)).build());
+                        .bucket(required("AXIOM_S3_BUCKET")).key(key).build());
+                    LOGGER.info(() -> "Axiom storage delete complete: key=" + key);
                 }
                 return;
             }
@@ -94,9 +102,13 @@ final class R2StorageSync {
         upload(s3, file, "output/" + file.getFileName());
     }
 
-    private static void restorePrefix(S3Client s3, Path root, String prefix) throws IOException {
+    private record RestoreStats(long files, long bytes) { }
+
+    private static RestoreStats restorePrefix(S3Client s3, Path root, String prefix) throws IOException {
         String bucket = required("AXIOM_S3_BUCKET");
         String token = null;
+        long restoredFiles = 0;
+        long restoredBytes = 0;
         do {
             ListObjectsV2Request.Builder request = ListObjectsV2Request.builder()
                 .bucket(bucket).prefix(prefix).maxKeys(1000);
@@ -120,17 +132,21 @@ final class R2StorageSync {
                     Files.deleteIfExists(temp);
                     s3.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build(),
                         ResponseTransformer.toFile(temp));
+                    long restoredSize = Files.size(temp);
                     try {
                         Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                     } catch (AtomicMoveNotSupportedException e) {
                         Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
                     }
+                    restoredFiles++;
+                    restoredBytes += restoredSize;
                 } finally {
                     Files.deleteIfExists(temp);
                 }
             }
             token = page.isTruncated() ? page.nextContinuationToken() : null;
         } while (token != null);
+        return new RestoreStats(restoredFiles, restoredBytes);
     }
 
     private static void upload(S3Client s3, Path file, String key) throws IOException {
@@ -142,6 +158,7 @@ final class R2StorageSync {
             .key(key)
             .contentType("text/csv; charset=utf-8")
             .build(), RequestBody.fromFile(file));
+        LOGGER.info(() -> "Axiom storage upload complete: key=" + key + ", bytes=" + size);
     }
 
     private static S3Client client() {
