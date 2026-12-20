@@ -38,6 +38,9 @@ public final class Main {
         }, new ThreadPoolExecutor.AbortPolicy());
     private static final Map<String, Future<JsonNode>> TASKS = new ConcurrentHashMap<>();
     private static final Map<String, Long> TASK_COMPLETED_AT = new ConcurrentHashMap<>();
+    private static final int CSV_PAGE_INDEX_STRIDE = 256;
+    private static final int MAX_CSV_PAGE_INDEXES = 32;
+    private static final Map<String, CsvPageIndex> CSV_PAGE_INDEXES = new ConcurrentHashMap<>();
     private static final Path ROOT = Paths.get("").toAbsolutePath().normalize();
     private static final Path INPUT = ROOT.resolve("data/input").normalize();
     private static final Path OUTPUT = ROOT.resolve("data/output").normalize();
@@ -1191,6 +1194,9 @@ public final class Main {
         final Map<String, NumericAccumulator> metrics = new HashMap<>();
     }
 
+    private record CsvPageIndex(long fileSize, long modifiedMillis,
+                                List<Long> checkpoints, long rowCount) {}
+
     private static ObjectNode readDatasetChunk(JsonNode a) throws IOException {
         Path file = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(file);
@@ -1206,35 +1212,128 @@ public final class Main {
         long offset = offsetNode.asLong();
         int limit = limitNode.asInt();
 
-        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        CSVFormat headerFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        List<String> headers;
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
-             CSVParser parser = format.parse(reader)) {
-            List<String> headers = parser.getHeaderNames();
+             CSVParser parser = headerFormat.parse(reader)) {
+            headers = parser.getHeaderNames();
             validateCsvHeaders(headers);
-            ArrayNode rows = JSON.createArrayNode();
-            long rowIndex = 0;
-            long returned = 0;
-            for (CSVRecord record : parser) {
-                checkCancellation();
-                if (rowIndex++ < offset) continue;
-                if (returned >= limit) break;
-                ArrayNode row = rows.addArray();
-                for (int i = 0; i < headers.size(); i++) {
-                    row.add(i < record.size() ? record.get(i) : "");
-                }
-                returned++;
-            }
-            boolean hasMore = rowIndex > offset + returned;
-            ObjectNode result = JSON.createObjectNode();
-            result.put("success", true);
-            result.set("columns", JSON.valueToTree(headers));
-            result.set("rows", rows);
-            result.put("offset", offset);
-            result.put("returned", returned);
-            result.put("next_offset", offset + returned);
-            result.put("has_more", hasMore);
-            return result;
         }
+
+        CsvPageIndex index = getCsvPageIndex(file);
+        ArrayNode rows = JSON.createArrayNode();
+        long returned = 0;
+        if (offset < index.rowCount()) {
+            long checkpointRow = (offset / CSV_PAGE_INDEX_STRIDE) * CSV_PAGE_INDEX_STRIDE;
+            int checkpointIndex = Math.toIntExact(offset / CSV_PAGE_INDEX_STRIDE);
+            long byteOffset = index.checkpoints().get(checkpointIndex);
+            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ)) {
+                channel.position(byteOffset);
+                Reader reader = new BufferedReader(java.nio.channels.Channels.newReader(
+                    channel, StandardCharsets.UTF_8.newDecoder(), -1));
+                try (CSVParser parser = CSVFormat.DEFAULT.parse(reader)) {
+                    long rowIndex = checkpointRow;
+                    for (CSVRecord record : parser) {
+                        checkCancellation();
+                        if (rowIndex++ < offset) continue;
+                        if (returned >= limit) break;
+                        ArrayNode row = rows.addArray();
+                        for (int i = 0; i < headers.size(); i++)
+                            row.add(i < record.size() ? record.get(i) : "");
+                        returned++;
+                    }
+                }
+            }
+        }
+        ObjectNode result = JSON.createObjectNode();
+        result.put("success", true);
+        result.set("columns", JSON.valueToTree(headers));
+        result.set("rows", rows);
+        result.put("offset", offset);
+        result.put("returned", returned);
+        result.put("next_offset", offset + returned);
+        result.put("has_more", offset + returned < index.rowCount());
+        result.put("total_rows", index.rowCount());
+        result.put("page_index_stride", CSV_PAGE_INDEX_STRIDE);
+        return result;
+    }
+
+    private static CsvPageIndex getCsvPageIndex(Path file) throws IOException {
+        Path canonical = file.toRealPath();
+        long size = Files.size(canonical);
+        long modified = Files.getLastModifiedTime(canonical).toMillis();
+        String key = canonical.toString();
+        CsvPageIndex cached = CSV_PAGE_INDEXES.get(key);
+        if (cached != null && cached.fileSize() == size && cached.modifiedMillis() == modified)
+            return cached;
+
+        List<Long> checkpoints = new ArrayList<>();
+        long rowCount = 0;
+        try (RandomAccessFile input = new RandomAccessFile(canonical.toFile(), "r")) {
+            long position = findCsvRecordEnd(input, 0, size); // skip header
+            while (position < size) {
+                checkCancellation();
+                long recordStart = position;
+                long next = findCsvRecordEnd(input, recordStart, size);
+                if (next <= recordStart) break;
+                // Apache Commons CSV ignores physically empty lines by default.
+                if (next - recordStart > 1 || inputByteAt(input, recordStart) != '\n') {
+                    if (rowCount % CSV_PAGE_INDEX_STRIDE == 0) checkpoints.add(recordStart);
+                    rowCount++;
+                }
+                position = next;
+            }
+        }
+        CsvPageIndex built = new CsvPageIndex(size, modified, List.copyOf(checkpoints), rowCount);
+        if (CSV_PAGE_INDEXES.size() >= MAX_CSV_PAGE_INDEXES && !CSV_PAGE_INDEXES.containsKey(key) && !CSV_PAGE_INDEXES.isEmpty())
+            CSV_PAGE_INDEXES.remove(CSV_PAGE_INDEXES.keySet().iterator().next());
+        CSV_PAGE_INDEXES.put(key, built);
+        return built;
+    }
+
+    private static int inputByteAt(RandomAccessFile input, long position) throws IOException {
+        long current = input.getFilePointer();
+        input.seek(position);
+        int value = input.read();
+        input.seek(current);
+        return value;
+    }
+
+    // Finds the byte immediately after one CSV record, respecting quoted commas,
+    // escaped quotes, and embedded CR/LF characters. CSV structural bytes are ASCII
+    // and therefore cannot occur inside a UTF-8 multibyte character.
+    private static long findCsvRecordEnd(RandomAccessFile input, long start, long fileSize) throws IOException {
+        input.seek(start);
+        boolean inQuotes = false;
+        boolean atFieldStart = true;
+        while (input.getFilePointer() < fileSize) {
+            int value = input.read();
+            if (inQuotes) {
+                if (value == '"') {
+                    long afterQuote = input.getFilePointer();
+                    int next = input.read();
+                    if (next == '"') continue;
+                    inQuotes = false;
+                    input.seek(afterQuote);
+                }
+                continue;
+            }
+            if (value == '"' && atFieldStart) {
+                inQuotes = true;
+                atFieldStart = false;
+            } else if (value == ',') {
+                atFieldStart = true;
+            } else if (value == '\n' || value == '\r') {
+                if (value == '\r' && input.getFilePointer() < fileSize) {
+                    long afterCr = input.getFilePointer();
+                    if (input.read() != '\n') input.seek(afterCr);
+                }
+                return input.getFilePointer();
+            } else {
+                atFieldStart = false;
+            }
+        }
+        return fileSize;
     }
 
     private static ObjectNode filter(JsonNode a) throws IOException {
