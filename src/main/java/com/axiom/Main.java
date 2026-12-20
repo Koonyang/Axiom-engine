@@ -88,7 +88,7 @@ public final class Main {
         addTool(tools, "get_task_status", "작업 상태 조회", schema("task_id", "string"));
         addTool(tools, "get_task_result", "작업 결과 조회 (회수 확인 전까지 재조회 가능)", schema("task_id", "string"));
         addTool(tools, "acknowledge_task", "결과를 회수한 작업 기록 삭제", schema("task_id", "string"));
-        addTool(tools, "cancel_task", "작업 취소", schema("task_id", "string"));
+        addTool(tools, "cancel_task", "백그라운드 작업 취소 요청. 이미 완료된 작업은 already_completed 상태를 반환", schema("task_id", "string"));
         return root;
     }
 
@@ -2242,8 +2242,20 @@ public final class Main {
 
     private static ObjectNode cancel(JsonNode a) {
         Future<JsonNode> f = task(a);
+        boolean cancelled = f.cancel(true);
         ObjectNode r = JSON.createObjectNode();
-        r.put("cancelled", f.cancel(true));
+        r.put("cancelled", cancelled);
+        if (cancelled) {
+            // Future.cancel(true) accepts the request and interrupts a running worker;
+            // the worker may still need time to unwind and release resources.
+            r.put("status", "cancellation_requested");
+        } else if (f.isCancelled()) {
+            r.put("status", "already_cancelled");
+        } else if (f.isDone()) {
+            r.put("status", "already_completed");
+        } else {
+            r.put("status", "not_cancelled");
+        }
         return r;
     }
 

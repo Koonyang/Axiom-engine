@@ -364,6 +364,71 @@ class PlaceholderTest {
     }
 
     @Test
+    void cancelTaskInterruptsRunningWorkAndReportsRequest() throws Exception {
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var interrupted = new java.util.concurrent.CountDownLatch(1);
+        var future = new java.util.concurrent.FutureTask<JsonNode>(() -> {
+            started.countDown();
+            try {
+                new java.util.concurrent.CountDownLatch(1).await();
+            } catch (InterruptedException cancellation) {
+                interrupted.countDown();
+                throw cancellation;
+            }
+            return JSON.createObjectNode().put("success", true);
+        });
+        var tasksField = Main.class.getDeclaredField("TASKS");
+        tasksField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, java.util.concurrent.Future<JsonNode>> tasks = (Map<String, java.util.concurrent.Future<JsonNode>>) tasksField.get(null);
+        String taskId = "cancel-test-" + java.util.UUID.randomUUID();
+        tasks.put(taskId, future);
+        Thread worker = new Thread(future, "axiom-cancel-test");
+        try {
+            worker.start();
+            assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            Method cancel = Main.class.getDeclaredMethod("cancel", JsonNode.class);
+            cancel.setAccessible(true);
+            JsonNode response = (JsonNode) cancel.invoke(null,
+                JSON.createObjectNode().put("task_id", taskId));
+            assertTrue(response.path("cancelled").asBoolean());
+            assertEquals("cancellation_requested", response.path("status").asText());
+            assertTrue(interrupted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            Method status = Main.class.getDeclaredMethod("taskStatus", JsonNode.class);
+            status.setAccessible(true);
+            assertEquals("cancelled", ((JsonNode) status.invoke(null,
+                JSON.createObjectNode().put("task_id", taskId))).path("status").asText());
+        } finally {
+            future.cancel(true);
+            tasks.remove(taskId, future);
+            worker.join(2000);
+        }
+    }
+
+    @Test
+    void cancelTaskExplainsWhenWorkAlreadyCompleted() throws Exception {
+        var future = new java.util.concurrent.FutureTask<JsonNode>(
+            () -> JSON.createObjectNode().put("success", true));
+        future.run();
+        var tasksField = Main.class.getDeclaredField("TASKS");
+        tasksField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, java.util.concurrent.Future<JsonNode>> tasks = (Map<String, java.util.concurrent.Future<JsonNode>>) tasksField.get(null);
+        String taskId = "completed-cancel-test-" + java.util.UUID.randomUUID();
+        tasks.put(taskId, future);
+        try {
+            Method cancel = Main.class.getDeclaredMethod("cancel", JsonNode.class);
+            cancel.setAccessible(true);
+            JsonNode response = (JsonNode) cancel.invoke(null,
+                JSON.createObjectNode().put("task_id", taskId));
+            assertFalse(response.path("cancelled").asBoolean());
+            assertEquals("already_completed", response.path("status").asText());
+        } finally {
+            tasks.remove(taskId, future);
+        }
+    }
+
+    @Test
     void detectsInterruptedBackgroundWork() throws Exception {
         Method check = Main.class.getDeclaredMethod("checkCancellation");
         check.setAccessible(true);
