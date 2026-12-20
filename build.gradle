@@ -36,6 +36,7 @@ application {
 
 tasks.named('test') {
     useJUnitPlatform()
+    systemProperty 'axiom.perf', System.getProperty('axiom.perf', 'false')
     testLogging {
         showStandardStreams = true
     }
