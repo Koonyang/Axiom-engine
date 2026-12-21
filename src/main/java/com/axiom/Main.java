@@ -1340,10 +1340,10 @@ public final class Main {
             } else if (value == ',') {
                 atFieldStart = true;
                 hasContent = true;
-            } else if (value == '\\n' || value == '\\r') {
-                if (value == '\\r') {
+            } else if (value == '\n' || value == '\r') {
+                if (value == '\r') {
                     int next = input.read();
-                    if (next == '\\n') {
+                    if (next == '\n') {
                         position++;
                     } else if (next >= 0) {
                         input.unread(next);
