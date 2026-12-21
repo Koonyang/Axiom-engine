@@ -1608,6 +1608,9 @@ public final class Main {
                     throw new IllegalArgumentException("숫자 열을 찾을 수 없습니다: " + numericColumn);
                 aggregations.add(aggregation);
             }
+            int decimals = group.has("decimal_places") ? group.path("decimal_places").asInt(-1) : -1;
+            if (group.has("decimal_places") && (decimals < 0 || decimals > 12))
+                throw new IllegalArgumentException("decimal_places는 0~12 범위여야 합니다.");
             Map<String, GroupAccumulator> grouped = new LinkedHashMap<>();
             for (String[] row : rows) {
                 checkCancellation();
@@ -1629,9 +1632,6 @@ public final class Main {
                     } catch (NumberFormatException ignored) { }
                 }
             }
-            int decimals = group.has("decimal_places") ? group.path("decimal_places").asInt(-1) : -1;
-            if (group.has("decimal_places") && (decimals < 0 || decimals > 12))
-                throw new IllegalArgumentException("decimal_places는 0~12 범위여야 합니다.");
             List<String> groupedHeaders = new ArrayList<>(); groupedHeaders.add(groupColumn);
             for (GroupAggregation aggregation : aggregations) groupedHeaders.add(aggregation.outputName);
             List<String[]> groupedRows = new ArrayList<>(grouped.size());
