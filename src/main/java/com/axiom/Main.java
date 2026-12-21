@@ -1196,6 +1196,7 @@ public final class Main {
 
     private record CsvPageIndex(long fileSize, long modifiedNanos,
                                 List<Long> checkpoints, long rowCount) {}
+    private record CsvPageIndexLookup(CsvPageIndex index, boolean cacheHit, long buildNanos) {}
 
     private static ObjectNode readDatasetChunk(JsonNode a) throws IOException {
         Path file = readableDatasetFile(requiredText(a, "file"));
@@ -1220,7 +1221,9 @@ public final class Main {
             validateCsvHeaders(headers);
         }
 
-        CsvPageIndex index = getCsvPageIndex(file);
+        CsvPageIndexLookup indexLookup = getCsvPageIndex(file);
+        CsvPageIndex index = indexLookup.index();
+        long pageReadStarted = System.nanoTime();
         ArrayNode rows = JSON.createArrayNode();
         long returned = 0;
         if (offset < index.rowCount()) {
@@ -1255,18 +1258,22 @@ public final class Main {
         result.put("has_more", offset + returned < index.rowCount());
         result.put("total_rows", index.rowCount());
         result.put("page_index_stride", CSV_PAGE_INDEX_STRIDE);
+        result.put("index_cache_hit", indexLookup.cacheHit());
+        result.put("index_build_ms", indexLookup.buildNanos() / 1_000_000.0);
+        result.put("page_read_ms", (System.nanoTime() - pageReadStarted) / 1_000_000.0);
         return result;
     }
 
-    private static CsvPageIndex getCsvPageIndex(Path file) throws IOException {
+    private static CsvPageIndexLookup getCsvPageIndex(Path file) throws IOException {
         Path canonical = file.toRealPath();
         long size = Files.size(canonical);
         long modified = Files.getLastModifiedTime(canonical).to(java.util.concurrent.TimeUnit.NANOSECONDS);
         String key = canonical.toString();
         CsvPageIndex cached = CSV_PAGE_INDEXES.get(key);
         if (cached != null && cached.fileSize() == size && cached.modifiedNanos() == modified)
-            return cached;
+            return new CsvPageIndexLookup(cached, true, 0L);
 
+        long buildStarted = System.nanoTime();
         List<Long> checkpoints = new ArrayList<>();
         long rowCount = 0;
         try (RandomAccessFile input = new RandomAccessFile(canonical.toFile(), "r")) {
@@ -1288,7 +1295,7 @@ public final class Main {
         if (CSV_PAGE_INDEXES.size() >= MAX_CSV_PAGE_INDEXES && !CSV_PAGE_INDEXES.containsKey(key) && !CSV_PAGE_INDEXES.isEmpty())
             CSV_PAGE_INDEXES.remove(CSV_PAGE_INDEXES.keySet().iterator().next());
         CSV_PAGE_INDEXES.put(key, built);
-        return built;
+        return new CsvPageIndexLookup(built, false, System.nanoTime() - buildStarted);
     }
 
     private static boolean isEmptyCsvRecord(RandomAccessFile input, long start, long end) throws IOException {

@@ -286,6 +286,9 @@ class PlaceholderTest {
                 .put("file", csv.getFileName().toString()).put("offset", 1).put("limit", 2);
             JsonNode second = (JsonNode) read.invoke(null, secondArgs);
             assertEquals(2, second.path("returned").asInt());
+            assertFalse(second.path("index_cache_hit").asBoolean());
+            assertTrue(second.path("index_build_ms").asDouble() >= 0.0);
+            assertTrue(second.path("page_read_ms").asDouble() >= 0.0);
             assertEquals("two lines\ninside", second.path("rows").get(0).get(1).asText());
             assertEquals("say \"hi\"", second.path("rows").get(1).get(1).asText());
             assertTrue(second.path("has_more").asBoolean());
@@ -293,6 +296,9 @@ class PlaceholderTest {
             JsonNode lastArgs = JSON.createObjectNode()
                 .put("file", csv.getFileName().toString()).put("offset", 3).put("limit", 2);
             JsonNode last = (JsonNode) read.invoke(null, lastArgs);
+            assertTrue(last.path("index_cache_hit").asBoolean());
+            assertEquals(0.0, last.path("index_build_ms").asDouble());
+            assertTrue(last.path("page_read_ms").asDouble() >= 0.0);
             assertEquals("끝", last.path("rows").get(0).get(1).asText());
             assertFalse(last.path("has_more").asBoolean());
         } finally {
