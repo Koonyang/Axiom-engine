@@ -950,6 +950,7 @@ public final class Main {
     }
 
     private static ObjectNode groupDataset(JsonNode a) throws IOException {
+        long executionStarted = System.nanoTime();
         Path file = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(file);
         String groupColumn = requiredText(a, "group_column");
@@ -1141,6 +1142,7 @@ public final class Main {
                 result.set("groups", results);
                 result.set("output_columns", JSON.valueToTree(outputColumns));
             }
+            result.put("execution_ms", (System.nanoTime() - executionStarted) / 1_000_000.0);
             return result;
         }
     }
@@ -1524,6 +1526,7 @@ public final class Main {
     }
 
     private static ObjectNode pipelineDataset(JsonNode a) throws IOException {
+        long executionStarted = System.nanoTime();
         Path input = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(input);
         JsonNode filters = a.path("filters");
@@ -1703,6 +1706,7 @@ public final class Main {
         }
         result.put("preview_rows", preview.size());
         result.put("pipeline_mode", "in_memory_single_read_single_write");
+        result.put("execution_ms", (System.nanoTime() - executionStarted) / 1_000_000.0);
         return result;
     }
 
