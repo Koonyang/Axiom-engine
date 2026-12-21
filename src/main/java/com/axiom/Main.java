@@ -1036,17 +1036,8 @@ public final class Main {
                         double value = Double.parseDouble(record.get(aggregation.valueIndex).trim());
                         if (Double.isFinite(value)) {
                             NumericAccumulator metric = acc.metrics.computeIfAbsent(
-                                aggregation.outputName, ignored -> new NumericAccumulator());
-                            java.math.BigDecimal decimalValue = java.math.BigDecimal.valueOf(value);
-                            metric.sum += value;
-                            metric.decimalSum = metric.decimalSum.add(decimalValue);
-                            metric.min = Math.min(metric.min, value);
-                            metric.max = Math.max(metric.max, value);
-                            metric.decimalMin = metric.decimalMin == null || decimalValue.compareTo(metric.decimalMin) < 0
-                                ? decimalValue : metric.decimalMin;
-                            metric.decimalMax = metric.decimalMax == null || decimalValue.compareTo(metric.decimalMax) > 0
-                                ? decimalValue : metric.decimalMax;
-                            metric.count++;
+                                aggregation.outputName, ignored -> new NumericAccumulator(hasDecimalPlaces));
+                            metric.add(value, hasDecimalPlaces);
                         }
                     } catch (NumberFormatException ignored) { }
                 }
@@ -1172,9 +1163,28 @@ public final class Main {
         double sum;
         double min = Double.POSITIVE_INFINITY;
         double max = Double.NEGATIVE_INFINITY;
-        java.math.BigDecimal decimalSum = java.math.BigDecimal.ZERO;
+        java.math.BigDecimal decimalSum;
         java.math.BigDecimal decimalMin;
         java.math.BigDecimal decimalMax;
+
+        NumericAccumulator(boolean trackDecimalPrecision) {
+            if (trackDecimalPrecision) decimalSum = java.math.BigDecimal.ZERO;
+        }
+
+        void add(double value, boolean trackDecimalPrecision) {
+            sum += value;
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+            if (trackDecimalPrecision) {
+                java.math.BigDecimal decimalValue = java.math.BigDecimal.valueOf(value);
+                decimalSum = decimalSum.add(decimalValue);
+                decimalMin = decimalMin == null || decimalValue.compareTo(decimalMin) < 0
+                    ? decimalValue : decimalMin;
+                decimalMax = decimalMax == null || decimalValue.compareTo(decimalMax) > 0
+                    ? decimalValue : decimalMax;
+            }
+            count++;
+        }
     }
 
     private static double roundedAggregate(NumericAccumulator metric, String operation, int decimalPlaces) {
@@ -1598,6 +1608,9 @@ public final class Main {
                     throw new IllegalArgumentException("숫자 열을 찾을 수 없습니다: " + numericColumn);
                 aggregations.add(aggregation);
             }
+            int decimals = group.has("decimal_places") ? group.path("decimal_places").asInt(-1) : -1;
+            if (group.has("decimal_places") && (decimals < 0 || decimals > 12))
+                throw new IllegalArgumentException("decimal_places는 0~12 범위여야 합니다.");
             Map<String, GroupAccumulator> grouped = new LinkedHashMap<>();
             for (String[] row : rows) {
                 checkCancellation();
@@ -1614,23 +1627,11 @@ public final class Main {
                     try {
                         double value = Double.parseDouble(row[aggregation.valueIndex].trim());
                         if (!Double.isFinite(value)) continue;
-                        NumericAccumulator metric = acc.metrics.computeIfAbsent(aggregation.outputName, ignored -> new NumericAccumulator());
-                        java.math.BigDecimal decimalValue = java.math.BigDecimal.valueOf(value);
-                        metric.sum += value;
-                        metric.decimalSum = metric.decimalSum.add(decimalValue);
-                        metric.min = Math.min(metric.min, value);
-                        metric.max = Math.max(metric.max, value);
-                        metric.decimalMin = metric.decimalMin == null || decimalValue.compareTo(metric.decimalMin) < 0
-                            ? decimalValue : metric.decimalMin;
-                        metric.decimalMax = metric.decimalMax == null || decimalValue.compareTo(metric.decimalMax) > 0
-                            ? decimalValue : metric.decimalMax;
-                        metric.count++;
+                        NumericAccumulator metric = acc.metrics.computeIfAbsent(aggregation.outputName, ignored -> new NumericAccumulator(decimals >= 0));
+                        metric.add(value, decimals >= 0);
                     } catch (NumberFormatException ignored) { }
                 }
             }
-            int decimals = group.has("decimal_places") ? group.path("decimal_places").asInt(-1) : -1;
-            if (group.has("decimal_places") && (decimals < 0 || decimals > 12))
-                throw new IllegalArgumentException("decimal_places는 0~12 범위여야 합니다.");
             List<String> groupedHeaders = new ArrayList<>(); groupedHeaders.add(groupColumn);
             for (GroupAggregation aggregation : aggregations) groupedHeaders.add(aggregation.outputName);
             List<String[]> groupedRows = new ArrayList<>(grouped.size());
