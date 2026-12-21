@@ -1327,7 +1327,6 @@ public final class Main {
                     inQuotes = false;
                     if (next >= 0) {
                         input.unread(next);
-                        position--;
                     }
                 } else {
                     hasContent = true;
