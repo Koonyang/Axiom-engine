@@ -278,7 +278,7 @@ class PlaceholderTest {
         Path csv = Files.createTempFile(inputDir, "csv-indexed-page-", ".csv");
         try {
             Files.writeString(csv,
-                "id,note\r\n1,first\r\n2,\"two lines\ninside\"\r\n3,\"say \"\"hi\"\"\"\r\n4,끝\r\n",
+                "id,note\r\n1,first\r\n\r\n2,\"two lines\ninside\"\r\n3,\"say \"\"hi\"\"\"\r\n4,끝\r\n",
                 StandardCharsets.UTF_8);
             Method read = Main.class.getDeclaredMethod("readDatasetChunk", JsonNode.class);
             read.setAccessible(true);

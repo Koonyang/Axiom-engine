@@ -1276,19 +1276,20 @@ public final class Main {
         long buildStarted = System.nanoTime();
         List<Long> checkpoints = new ArrayList<>();
         long rowCount = 0;
-        try (RandomAccessFile input = new RandomAccessFile(canonical.toFile(), "r")) {
-            long position = findCsvRecordEnd(input, 0, size); // skip header
+        try (PushbackInputStream input = new PushbackInputStream(
+                new BufferedInputStream(Files.newInputStream(canonical), 64 * 1024), 1)) {
+            CsvRecordBoundary header = nextCsvRecord(input, 0L); // skip header
+            long position = header == null ? size : header.end();
             while (position < size) {
                 checkCancellation();
-                long recordStart = position;
-                long next = findCsvRecordEnd(input, recordStart, size);
-                if (next <= recordStart) break;
+                CsvRecordBoundary record = nextCsvRecord(input, position);
+                if (record == null || record.end() <= position) break;
                 // Apache Commons CSV ignores physically empty lines by default.
-                if (!isEmptyCsvRecord(input, recordStart, next)) {
-                    if (rowCount % CSV_PAGE_INDEX_STRIDE == 0) checkpoints.add(recordStart);
+                if (!record.empty()) {
+                    if (rowCount % CSV_PAGE_INDEX_STRIDE == 0) checkpoints.add(record.start());
                     rowCount++;
                 }
-                position = next;
+                position = record.end();
             }
         }
         CsvPageIndex built = new CsvPageIndex(size, modified, List.copyOf(checkpoints), rowCount);
@@ -1298,63 +1299,62 @@ public final class Main {
         return new CsvPageIndexLookup(built, false, System.nanoTime() - buildStarted);
     }
 
-    private static boolean isEmptyCsvRecord(RandomAccessFile input, long start, long end) throws IOException {
-        long current = input.getFilePointer();
-        try {
-            input.seek(start);
-            while (input.getFilePointer() < end) {
-                int value = input.read();
-                if (value != '\r' && value != '\n') return false;
-            }
-            return true;
-        } finally {
-            input.seek(current);
-        }
-    }
+    private record CsvRecordBoundary(long start, long end, boolean empty) {}
 
-    private static int inputByteAt(RandomAccessFile input, long position) throws IOException {
-        long current = input.getFilePointer();
-        input.seek(position);
-        int value = input.read();
-        input.seek(current);
-        return value;
-    }
-
-    // Finds the byte immediately after one CSV record, respecting quoted commas,
-    // escaped quotes, and embedded CR/LF characters. CSV structural bytes are ASCII
-    // and therefore cannot occur inside a UTF-8 multibyte character.
-    private static long findCsvRecordEnd(RandomAccessFile input, long start, long fileSize) throws IOException {
-        input.seek(start);
+    // Reads sequentially through a large buffer. Pushback is limited to one byte
+    // for quote/CR lookahead, avoiding the per-byte random seeks of RandomAccessFile.
+    private static CsvRecordBoundary nextCsvRecord(PushbackInputStream input, long start) throws IOException {
+        long position = start;
         boolean inQuotes = false;
         boolean atFieldStart = true;
-        while (input.getFilePointer() < fileSize) {
+        boolean hasContent = false;
+        boolean consumed = false;
+        while (true) {
             int value = input.read();
+            if (value < 0) {
+                return consumed ? new CsvRecordBoundary(start, position, !hasContent) : null;
+            }
+            position++;
+            consumed = true;
             if (inQuotes) {
                 if (value == '"') {
-                    long afterQuote = input.getFilePointer();
                     int next = input.read();
-                    if (next == '"') continue;
+                    if (next == '"') {
+                        position++;
+                        hasContent = true;
+                        continue;
+                    }
                     inQuotes = false;
-                    input.seek(afterQuote);
+                    if (next >= 0) {
+                        input.unread(next);
+                    }
+                } else {
+                    hasContent = true;
                 }
                 continue;
             }
             if (value == '"' && atFieldStart) {
                 inQuotes = true;
                 atFieldStart = false;
+                hasContent = true;
             } else if (value == ',') {
                 atFieldStart = true;
+                hasContent = true;
             } else if (value == '\n' || value == '\r') {
-                if (value == '\r' && input.getFilePointer() < fileSize) {
-                    long afterCr = input.getFilePointer();
-                    if (input.read() != '\n') input.seek(afterCr);
+                if (value == '\r') {
+                    int next = input.read();
+                    if (next == '\n') {
+                        position++;
+                    } else if (next >= 0) {
+                        input.unread(next);
+                    }
                 }
-                return input.getFilePointer();
+                return new CsvRecordBoundary(start, position, !hasContent);
             } else {
                 atFieldStart = false;
+                hasContent = true;
             }
         }
-        return fileSize;
     }
 
     private static ObjectNode filter(JsonNode a) throws IOException {
