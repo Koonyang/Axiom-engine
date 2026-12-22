@@ -42,7 +42,7 @@ class PipelineDatasetTest {
             assertTrue(result.path("success").asBoolean());
             assertEquals(4, result.path("input_rows").asInt());
             assertEquals(2, result.path("output_rows").asInt());
-            assertEquals("in_memory_single_read_single_write", result.path("pipeline_mode").asText());
+            assertEquals("streaming_group_single_read_single_write", result.path("pipeline_mode").asText());
             assertEquals(3, result.path("steps").size());
             assertEquals("IT", result.path("preview").get(0).get(0).asText());
             assertEquals("50.0", result.path("preview").get(0).get(1).asText());
