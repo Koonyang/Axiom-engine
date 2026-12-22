@@ -1042,7 +1042,7 @@ public final class Main {
                 }
                 acc.rows++;
                 for (GroupAggregation aggregation : aggregations) {
-                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.size()) continue;
+                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.length) continue;
                     try {
                         long numericStarted = System.nanoTime();
                         double value = Double.parseDouble(record[aggregation.valueIndex].trim());
@@ -1878,7 +1878,7 @@ public final class Main {
                     for (int i = 0; i < filterIndexes.size(); i++) {
                         int index = filterIndexes.get(i)[0];
                         boolean current = index < record.length
-                            && compare(record.get(index).trim(), operators.get(i), values.get(i));
+                            && compare(record[index].trim(), operators.get(i), values.get(i));
                         if ("and".equals(logic)) matches &= current;
                         else matches |= current;
                         if (("and".equals(logic) && !matches) || ("or".equals(logic) && matches)) break;
@@ -1890,7 +1890,7 @@ public final class Main {
                 }
                 filteredRows++;
 
-                String key = groupIndex < record.size() ? record[groupIndex] : "";
+                String key = groupIndex < record.length ? record[groupIndex] : "";
                 GroupAccumulator acc = grouped.get(key);
                 if (acc == null) {
                     if (grouped.size() >= 1000)
