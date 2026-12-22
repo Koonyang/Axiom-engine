@@ -38,6 +38,9 @@ class GroupDatasetTest {
 
             JsonNode result = (JsonNode) group.invoke(null, args);
             assertTrue(result.path("success").asBoolean());
+            assertTrue(result.path("profile_ms").path("scan_and_aggregate").isNumber());
+            assertTrue(result.path("profile_ms").path("result_materialization").isNumber());
+            assertTrue(result.path("profile_ms").path("output_write").isNumber());
             assertFalse(result.has("groups"));
             assertFalse(result.has("output_columns"));
             assertEquals("team", result.path("columns").get(0).asText());
