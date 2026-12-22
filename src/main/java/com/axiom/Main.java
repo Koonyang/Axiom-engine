@@ -70,11 +70,11 @@ public final class Main {
         addTool(tools, "preview_output_cleanup", "기본 30일 기준으로 Tigris 원본 수정 시각상 오래된 출력 파일과 회수 가능 용량을 미리 조회. older_than_days로 기준 변경 가능 (읽기 전용, 실제 삭제 없음)", cleanupPreviewSchema());
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
         addTool(tools, "benchmark_dataset", "서버 내부 합성 CSV 성능·정확성 검증 (5/20/25 MiB, wide_columns로 최대 256열)", benchmarkSchema());
-        addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다.", groupSchema());
+        addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다. profile_ms에 CSV 집계·결과 구성·파일 쓰기 시간을 포함합니다.", groupSchema());
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장. sort_chunk_memory_budget_bytes로 외부 정렬 청크 예산(1~32MiB)을 선택할 수 있습니다.", sortSchema());
         addTool(tools, "filter_dataset", "CSV 행 필터링. file 필수, conditions(최대 20개), condition_logic(and/or), include_preview, preview_limit, response_format(json/csv)를 지원합니다. 조건 value는 문자열입니다.", filterSchema());
-        addTool(tools, "pipeline_dataset", "CSV를 메모리에 한 번 적재해 필터 → 그룹 집계 → 정렬을 한 번에 수행하고 최종 결과만 저장", pipelineSchema());
+        addTool(tools, "pipeline_dataset", "CSV 필터 → 그룹 집계 → 정렬을 한 번에 수행하고 최종 결과만 저장. profile_ms에 읽기·필터·집계·결과 구성·정렬·파일 쓰기 시간을 포함합니다.", pipelineSchema());
         addTool(tools, "transform_file", "CSV 열 선택·제거·이름 변경 후 새 파일 생성", transformSchema());
         addTool(tools, "add_column_dataset", "기존 숫자 열에 상수를 더하거나 빼거나 곱하거나 나눠 새 열을 생성", schema("file", "string", "new_column", "string", "source_column", "string", "operation", "string", "value", "number"));
         addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
