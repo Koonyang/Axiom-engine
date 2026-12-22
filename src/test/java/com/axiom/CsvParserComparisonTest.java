@@ -39,9 +39,10 @@ class CsvParserComparisonTest {
         // Warm both implementations before collecting alternating measurements.
         parseCommons(csv);
         parseUnivocity(csv);
-        long[] commonsNanos = new long[3];
-        long[] univocityNanos = new long[3];
-        for (int i = 0; i < 3; i++) {
+        final int rounds = 10;
+        long[] commonsNanos = new long[rounds];
+        long[] univocityNanos = new long[rounds];
+        for (int i = 0; i < rounds; i++) {
             if ((i & 1) == 0) {
                 long start = System.nanoTime();
                 assertEquals(commons.checksum, parseCommons(csv).checksum);
@@ -59,8 +60,8 @@ class CsvParserComparisonTest {
             }
         }
         System.out.printf(
-            "CSV_PARSER_COMPARE bytes=%d rows=%d commons_ms=%s univocity_ms=%s%n",
-            Files.size(csv), commons.rows, toMillis(commonsNanos), toMillis(univocityNanos));
+            "CSV_PARSER_COMPARE bytes=%d rows=%d rounds=%d commons_ms=%s univocity_ms=%s%n",
+            Files.size(csv), commons.rows, rounds, toMillis(commonsNanos), toMillis(univocityNanos));
     }
 
     private static void createFixture(Path file, int rowCount) throws Exception {
