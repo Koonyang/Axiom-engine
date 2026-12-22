@@ -1002,16 +1002,14 @@ public final class Main {
             }
         }
 
-        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         long scanStarted = System.nanoTime();
         double scanAndAggregateMs;
         double resultMaterializationMs;
         double outputWriteMs;
         long responseBuildStarted;
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledReader reader = new ProfiledReader(Files.newBufferedReader(file, StandardCharsets.UTF_8));
-             CSVParser parser = format.parse(reader)) {
-            List<String> headers = parser.getHeaderNames();
+        try (ProfiledCsvReader parser = new ProfiledCsvReader(file)) {
+            List<String> headers = parser.headers();
             validateCsvHeaders(headers);
             int groupIndex = headers.indexOf(groupColumn);
             if (groupIndex < 0) throw new IllegalArgumentException("그룹 열을 찾을 수 없습니다: " + groupColumn);
@@ -1026,13 +1024,14 @@ public final class Main {
             final int maxGroups = 1000;
             Map<String, GroupAccumulator> groups = new LinkedHashMap<>();
             long rows = 0;
-            for (CSVRecord record : parser) {
+            String[] record;
+            while ((record = parser.nextRecord()) != null) {
                 long rowStarted = System.nanoTime();
                 long numericStartedTotal = scanMetrics.numericConversionNanos;
                 long aggregationStartedTotal = scanMetrics.aggregationNanos;
                 checkCancellation();
                 rows++;
-                String key = groupIndex < record.size() ? record.get(groupIndex) : "";
+                String key = groupIndex < record.length ? record[groupIndex] : "";
                 GroupAccumulator acc = groups.get(key);
                 if (acc == null) {
                     if (groups.size() >= maxGroups) {
@@ -1046,7 +1045,7 @@ public final class Main {
                     if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.size()) continue;
                     try {
                         long numericStarted = System.nanoTime();
-                        double value = Double.parseDouble(record.get(aggregation.valueIndex).trim());
+                        double value = Double.parseDouble(record[aggregation.valueIndex].trim());
                         scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
                         if (Double.isFinite(value)) {
                             long aggregationStarted = System.nanoTime();
@@ -1832,16 +1831,14 @@ public final class Main {
         Map<String, GroupAccumulator> grouped = new LinkedHashMap<>();
         long inputRows = 0;
         long filteredRows = 0;
-        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         long scanStarted = System.nanoTime();
         double scanAndAggregateMs;
         double resultMaterializationMs;
         double sortMs = 0.0;
         double outputWriteMs;
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledReader reader = new ProfiledReader(Files.newBufferedReader(input, StandardCharsets.UTF_8));
-             CSVParser parser = format.parse(reader)) {
-            headers = parser.getHeaderNames();
+        try (ProfiledCsvReader parser = new ProfiledCsvReader(input)) {
+            headers = parser.headers();
             validateCsvHeaders(headers);
             groupIndex = headers.indexOf(groupColumn);
             if (groupIndex < 0) throw new IllegalArgumentException("그룹 열을 찾을 수 없습니다: " + groupColumn);
@@ -1865,7 +1862,8 @@ public final class Main {
                 }
             }
 
-            for (CSVRecord record : parser) {
+            String[] record;
+            while ((record = parser.nextRecord()) != null) {
                 long rowStarted = System.nanoTime();
                 long numericStartedTotal = scanMetrics.numericConversionNanos;
                 long aggregationStartedTotal = scanMetrics.aggregationNanos;
@@ -1879,7 +1877,7 @@ public final class Main {
                     matches = "and".equals(logic);
                     for (int i = 0; i < filterIndexes.size(); i++) {
                         int index = filterIndexes.get(i)[0];
-                        boolean current = index < record.size()
+                        boolean current = index < record.length
                             && compare(record.get(index).trim(), operators.get(i), values.get(i));
                         if ("and".equals(logic)) matches &= current;
                         else matches |= current;
@@ -1892,7 +1890,7 @@ public final class Main {
                 }
                 filteredRows++;
 
-                String key = groupIndex < record.size() ? record.get(groupIndex) : "";
+                String key = groupIndex < record.size() ? record[groupIndex] : "";
                 GroupAccumulator acc = grouped.get(key);
                 if (acc == null) {
                     if (grouped.size() >= 1000)
@@ -1905,7 +1903,7 @@ public final class Main {
                     if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.size()) continue;
                     try {
                         long numericStarted = System.nanoTime();
-                        double value = Double.parseDouble(record.get(aggregation.valueIndex).trim());
+                        double value = Double.parseDouble(record[aggregation.valueIndex].trim());
                         scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
                         if (!Double.isFinite(value)) continue;
                         long aggregationStarted = System.nanoTime();
