@@ -85,7 +85,7 @@ class GroupDatasetTest {
         Files.createDirectories(Path.of("data/output"));
         String inputName = "group-decimal-fast-" + UUID.randomUUID() + ".csv";
         Path input = Path.of("data/input").resolve(inputName);
-        Files.writeString(input, "team,score\\nA,1000\\nA,2000\\nB,1.25\\nB,2.25\\n");
+        Files.writeString(input, "team,score\nA,1000\nA,2000\nB,1.25\nB,2.25\n");
         Path output = null;
         try {
             Method group = Main.class.getDeclaredMethod("groupDataset", JsonNode.class);
