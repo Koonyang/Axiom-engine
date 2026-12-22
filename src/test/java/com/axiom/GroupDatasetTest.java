@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -39,6 +40,15 @@ class GroupDatasetTest {
             JsonNode result = (JsonNode) group.invoke(null, args);
             assertTrue(result.path("success").asBoolean());
             assertTrue(result.path("profile_ms").path("scan_and_aggregate").isNumber());
+            assertTrue(result.path("profile_ms").path("file_read").isNumber());
+            assertTrue(result.path("profile_ms").path("csv_parse").isNumber());
+            assertTrue(result.path("profile_ms").path("row_processing").isNumber());
+            assertTrue(result.path("profile_ms").path("numeric_conversion").isNumber());
+            assertTrue(result.path("profile_ms").path("aggregation").isNumber());
+            for (String phase : List.of("file_read", "csv_parse", "row_processing", "numeric_conversion", "aggregation")) {
+                assertTrue(result.path("profile_ms").path(phase).asDouble() >= 0.0);
+            }
+
             assertTrue(result.path("profile_ms").path("result_materialization").isNumber());
             assertTrue(result.path("profile_ms").path("output_write").isNumber());
             assertFalse(result.has("groups"));
