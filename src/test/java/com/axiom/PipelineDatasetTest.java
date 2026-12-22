@@ -43,6 +43,10 @@ class PipelineDatasetTest {
             assertEquals(4, result.path("input_rows").asInt());
             assertEquals(2, result.path("output_rows").asInt());
             assertEquals("streaming_group_single_read_single_write", result.path("pipeline_mode").asText());
+            assertTrue(result.path("profile_ms").path("scan_filter_aggregate").isNumber());
+            assertTrue(result.path("profile_ms").path("result_materialization").isNumber());
+            assertTrue(result.path("profile_ms").path("sort").isNumber());
+            assertTrue(result.path("profile_ms").path("output_write").isNumber());
             assertEquals(3, result.path("steps").size());
             assertEquals("IT", result.path("preview").get(0).get(0).asText());
             assertEquals("50.0", result.path("preview").get(0).get(1).asText());
