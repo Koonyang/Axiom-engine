@@ -7,6 +7,8 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
+import com.univocity.parsers.csv.CsvParser;
+import com.univocity.parsers.csv.CsvParserSettings;
 import java.io.*;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryPoolMXBean;
@@ -1000,16 +1002,14 @@ public final class Main {
             }
         }
 
-        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         long scanStarted = System.nanoTime();
         double scanAndAggregateMs;
         double resultMaterializationMs;
         double outputWriteMs;
         long responseBuildStarted;
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledReader reader = new ProfiledReader(Files.newBufferedReader(file, StandardCharsets.UTF_8));
-             CSVParser parser = format.parse(reader)) {
-            List<String> headers = parser.getHeaderNames();
+        try (ProfiledCsvReader parser = new ProfiledCsvReader(file)) {
+            List<String> headers = parser.headers();
             validateCsvHeaders(headers);
             int groupIndex = headers.indexOf(groupColumn);
             if (groupIndex < 0) throw new IllegalArgumentException("그룹 열을 찾을 수 없습니다: " + groupColumn);
@@ -1024,13 +1024,14 @@ public final class Main {
             final int maxGroups = 1000;
             Map<String, GroupAccumulator> groups = new LinkedHashMap<>();
             long rows = 0;
-            for (CSVRecord record : parser) {
+            String[] record;
+            while ((record = parser.nextRecord()) != null) {
                 long rowStarted = System.nanoTime();
                 long numericStartedTotal = scanMetrics.numericConversionNanos;
                 long aggregationStartedTotal = scanMetrics.aggregationNanos;
                 checkCancellation();
                 rows++;
-                String key = groupIndex < record.size() ? record.get(groupIndex) : "";
+                String key = groupIndex < record.length ? record[groupIndex] : "";
                 GroupAccumulator acc = groups.get(key);
                 if (acc == null) {
                     if (groups.size() >= maxGroups) {
@@ -1041,10 +1042,10 @@ public final class Main {
                 }
                 acc.rows++;
                 for (GroupAggregation aggregation : aggregations) {
-                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.size()) continue;
+                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.length) continue;
                     try {
                         long numericStarted = System.nanoTime();
-                        double value = Double.parseDouble(record.get(aggregation.valueIndex).trim());
+                        double value = Double.parseDouble(record[aggregation.valueIndex].trim());
                         scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
                         if (Double.isFinite(value)) {
                             long aggregationStarted = System.nanoTime();
@@ -1061,7 +1062,7 @@ public final class Main {
             }
 
             scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
-            scanMetrics.fileReadNanos = reader.readNanos();
+            scanMetrics.fileReadNanos = parser.readNanos();
             scanMetrics.csvParseNanos = Math.max(0L, System.nanoTime() - scanStarted
                 - scanMetrics.fileReadNanos - scanMetrics.rowProcessingNanos
                 - scanMetrics.numericConversionNanos - scanMetrics.aggregationNanos);
@@ -1830,16 +1831,14 @@ public final class Main {
         Map<String, GroupAccumulator> grouped = new LinkedHashMap<>();
         long inputRows = 0;
         long filteredRows = 0;
-        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
         long scanStarted = System.nanoTime();
         double scanAndAggregateMs;
         double resultMaterializationMs;
         double sortMs = 0.0;
         double outputWriteMs;
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledReader reader = new ProfiledReader(Files.newBufferedReader(input, StandardCharsets.UTF_8));
-             CSVParser parser = format.parse(reader)) {
-            headers = parser.getHeaderNames();
+        try (ProfiledCsvReader parser = new ProfiledCsvReader(input)) {
+            headers = parser.headers();
             validateCsvHeaders(headers);
             groupIndex = headers.indexOf(groupColumn);
             if (groupIndex < 0) throw new IllegalArgumentException("그룹 열을 찾을 수 없습니다: " + groupColumn);
@@ -1863,7 +1862,8 @@ public final class Main {
                 }
             }
 
-            for (CSVRecord record : parser) {
+            String[] record;
+            while ((record = parser.nextRecord()) != null) {
                 long rowStarted = System.nanoTime();
                 long numericStartedTotal = scanMetrics.numericConversionNanos;
                 long aggregationStartedTotal = scanMetrics.aggregationNanos;
@@ -1877,8 +1877,8 @@ public final class Main {
                     matches = "and".equals(logic);
                     for (int i = 0; i < filterIndexes.size(); i++) {
                         int index = filterIndexes.get(i)[0];
-                        boolean current = index < record.size()
-                            && compare(record.get(index).trim(), operators.get(i), values.get(i));
+                        boolean current = index < record.length
+                            && compare(record[index].trim(), operators.get(i), values.get(i));
                         if ("and".equals(logic)) matches &= current;
                         else matches |= current;
                         if (("and".equals(logic) && !matches) || ("or".equals(logic) && matches)) break;
@@ -1890,7 +1890,7 @@ public final class Main {
                 }
                 filteredRows++;
 
-                String key = groupIndex < record.size() ? record.get(groupIndex) : "";
+                String key = groupIndex < record.length ? record[groupIndex] : "";
                 GroupAccumulator acc = grouped.get(key);
                 if (acc == null) {
                     if (grouped.size() >= 1000)
@@ -1900,10 +1900,10 @@ public final class Main {
                 }
                 acc.rows++;
                 for (GroupAggregation aggregation : aggregations) {
-                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.size()) continue;
+                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.length) continue;
                     try {
                         long numericStarted = System.nanoTime();
-                        double value = Double.parseDouble(record.get(aggregation.valueIndex).trim());
+                        double value = Double.parseDouble(record[aggregation.valueIndex].trim());
                         scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
                         if (!Double.isFinite(value)) continue;
                         long aggregationStarted = System.nanoTime();
@@ -1917,7 +1917,7 @@ public final class Main {
                     - (scanMetrics.numericConversionNanos - numericStartedTotal)
                     - (scanMetrics.aggregationNanos - aggregationStartedTotal));
             }
-            scanMetrics.fileReadNanos = reader.readNanos();
+            scanMetrics.fileReadNanos = parser.readNanos();
         }
 
         scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
@@ -2714,6 +2714,36 @@ public final class Main {
         Future<JsonNode> f = TASKS.get(id);
         if (f == null) throw new IllegalArgumentException("작업을 찾을 수 없습니다.");
         return f;
+    }
+
+    private static final class ProfiledCsvReader implements AutoCloseable {
+        private final ProfiledReader reader;
+        private final CsvParser parser;
+        private final List<String> headers;
+
+        ProfiledCsvReader(Path file) throws IOException {
+            this.reader = new ProfiledReader(Files.newBufferedReader(file, StandardCharsets.UTF_8));
+            CsvParserSettings settings = new CsvParserSettings();
+            settings.setHeaderExtractionEnabled(true);
+            settings.setLineSeparatorDetectionEnabled(true);
+            settings.setSkipEmptyLines(true);
+            settings.setReadInputOnSeparateThread(false);
+            settings.setInputBufferSize(64 * 1024);
+            this.parser = new CsvParser(settings);
+            this.parser.beginParsing(reader);
+            String[] parsedHeaders = parser.getContext().headers();
+            this.headers = parsedHeaders == null ? List.of() : Arrays.asList(parsedHeaders);
+        }
+
+        List<String> headers() { return headers; }
+        long readNanos() { return reader.readNanos(); }
+        String[] nextRecord() { return parser.parseNext(); }
+
+        @Override
+        public void close() throws IOException {
+            try { parser.stopParsing(); }
+            finally { reader.close(); }
+        }
     }
 
     private static Path readableDatasetFile(String name) {
