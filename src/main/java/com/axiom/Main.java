@@ -1001,6 +1001,11 @@ public final class Main {
         }
 
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        long scanStarted = System.nanoTime();
+        double scanAndAggregateMs;
+        double resultMaterializationMs;
+        double outputWriteMs;
+        long responseBuildStarted;
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
              CSVParser parser = format.parse(reader)) {
             List<String> headers = parser.getHeaderNames();
@@ -1044,6 +1049,8 @@ public final class Main {
                 }
             }
 
+            scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
+            long materializationStarted = System.nanoTime();
             ArrayNode results = JSON.createArrayNode();
             List<String> outputColumns = new ArrayList<>();
             outputColumns.add(groupColumn);
@@ -1089,6 +1096,8 @@ public final class Main {
                 }
             }
 
+            resultMaterializationMs = (System.nanoTime() - materializationStarted) / 1_000_000.0;
+            long outputWriteStarted = System.nanoTime();
             Path output = outputFile("grouped-" + UUID.randomUUID() + ".csv");
             try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
@@ -1109,6 +1118,8 @@ public final class Main {
                 throw e;
             }
 
+            outputWriteMs = (System.nanoTime() - outputWriteStarted) / 1_000_000.0;
+            responseBuildStarted = System.nanoTime();
             ObjectNode result = JSON.createObjectNode();
             result.put("success", true);
             result.put("rows_processed", rows);
@@ -1142,6 +1153,11 @@ public final class Main {
                 result.set("groups", results);
                 result.set("output_columns", JSON.valueToTree(outputColumns));
             }
+            ObjectNode profile = result.putObject("profile_ms");
+            profile.put("scan_and_aggregate", scanAndAggregateMs);
+            profile.put("result_materialization", resultMaterializationMs);
+            profile.put("output_write", outputWriteMs);
+            profile.put("response_build", (System.nanoTime() - responseBuildStarted) / 1_000_000.0);
             result.put("execution_ms", (System.nanoTime() - executionStarted) / 1_000_000.0);
             return result;
         }
@@ -1768,6 +1784,11 @@ public final class Main {
         long inputRows = 0;
         long filteredRows = 0;
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
+        long scanStarted = System.nanoTime();
+        double scanAndAggregateMs;
+        double resultMaterializationMs;
+        double sortMs = 0.0;
+        double outputWriteMs;
         try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
              CSVParser parser = format.parse(reader)) {
             headers = parser.getHeaderNames();
@@ -1837,6 +1858,8 @@ public final class Main {
             }
         }
 
+        scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
+        long materializationStarted = System.nanoTime();
         ArrayNode steps = JSON.createArrayNode();
         if (filters.isArray() && !filters.isEmpty()) {
             ObjectNode step = steps.addObject();
@@ -1883,7 +1906,9 @@ public final class Main {
         groupStep.put("input_rows", filteredRows);
         groupStep.put("output_rows", rows.size());
 
+        resultMaterializationMs = (System.nanoTime() - materializationStarted) / 1_000_000.0;
         if (sort.isObject()) {
+            long sortStarted = System.nanoTime();
             String column = requiredText(sort, "column");
             String sortType = requiredText(sort, "sort_type").toLowerCase(Locale.ROOT);
             String order = requiredText(sort, "order").toLowerCase(Locale.ROOT);
@@ -1898,8 +1923,10 @@ public final class Main {
             sortStep.put("name", "sort");
             sortStep.put("input_rows", rows.size());
             sortStep.put("output_rows", rows.size());
+            sortMs = (System.nanoTime() - sortStarted) / 1_000_000.0;
         }
 
+        long outputWriteStarted = System.nanoTime();
         Path output = outputFile("pipeline-" + UUID.randomUUID() + ".csv");
         try (Writer writer = new BufferedWriter(Files.newBufferedWriter(output, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024);
@@ -1914,6 +1941,8 @@ public final class Main {
             throw e;
         }
 
+        outputWriteMs = (System.nanoTime() - outputWriteStarted) / 1_000_000.0;
+        long responseBuildStarted = System.nanoTime();
         ObjectNode result = JSON.createObjectNode();
         result.put("success", true);
         result.put("input_rows", inputRows);
@@ -1928,6 +1957,12 @@ public final class Main {
         }
         result.put("preview_rows", preview.size());
         result.put("pipeline_mode", "streaming_group_single_read_single_write");
+        ObjectNode profile = result.putObject("profile_ms");
+        profile.put("scan_filter_aggregate", scanAndAggregateMs);
+        profile.put("result_materialization", resultMaterializationMs);
+        profile.put("sort", sortMs);
+        profile.put("output_write", outputWriteMs);
+        profile.put("response_build", (System.nanoTime() - responseBuildStarted) / 1_000_000.0);
         result.put("execution_ms", (System.nanoTime() - executionStarted) / 1_000_000.0);
         return result;
     }
