@@ -19,6 +19,7 @@ dependencies {
     implementation 'org.eclipse.jetty.ee10:jetty-ee10-servlet:12.1.16'
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.21.9'
     implementation 'org.apache.commons:commons-csv:1.14.1'
+    implementation 'com.univocity:univocity-parsers:2.9.1'
     implementation 'software.amazon.awssdk:s3:2.31.54'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.12.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
