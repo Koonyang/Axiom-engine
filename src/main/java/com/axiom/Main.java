@@ -1917,10 +1917,10 @@ public final class Main {
                     - (scanMetrics.numericConversionNanos - numericStartedTotal)
                     - (scanMetrics.aggregationNanos - aggregationStartedTotal));
             }
+            scanMetrics.fileReadNanos = reader.readNanos();
         }
 
         scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
-        scanMetrics.fileReadNanos = reader.readNanos();
         scanMetrics.csvParseNanos = Math.max(0L, System.nanoTime() - scanStarted
             - scanMetrics.fileReadNanos - scanMetrics.rowProcessingNanos
             - scanMetrics.numericConversionNanos - scanMetrics.aggregationNanos);
