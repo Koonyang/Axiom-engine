@@ -78,4 +78,44 @@ class GroupDatasetTest {
         assertEquals(0, schema.path("properties").path("decimal_places").path("minimum").asInt());
         assertEquals(12, schema.path("properties").path("decimal_places").path("maximum").asInt());
     }
+
+    @Test
+    void decimalRoundingUsesIntegralFastPathAndPreservesFractionalFallback() throws Exception {
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        String inputName = "group-decimal-fast-" + UUID.randomUUID() + ".csv";
+        Path input = Path.of("data/input").resolve(inputName);
+        Files.writeString(input, "team,score\nA,1000\nA,2000\nB,1.25\nB,2.25\n");
+        Path output = null;
+        try {
+            Method group = Main.class.getDeclaredMethod("groupDataset", JsonNode.class);
+            group.setAccessible(true);
+            ObjectNode args = JSON.createObjectNode()
+                .put("file", inputName)
+                .put("group_column", "team")
+                .put("decimal_places", 2);
+            var aggregations = args.putArray("aggregations");
+            aggregations.addObject().put("operation", "sum").put("numeric_column", "score");
+            aggregations.addObject().put("operation", "mean").put("numeric_column", "score");
+
+            JsonNode result = (JsonNode) group.invoke(null, args);
+            assertTrue(result.path("success").asBoolean());
+            assertEquals(2, result.path("groups").size());
+            JsonNode groupA = result.path("groups").get(0);
+            JsonNode groupB = result.path("groups").get(1);
+            assertEquals("A", groupA.path("group").asText());
+            assertEquals(3000.0, groupA.path("score_sum").asDouble(), 0.0000001);
+            assertEquals(1500.0, groupA.path("score_mean").asDouble(), 0.0000001);
+            assertEquals("B", groupB.path("group").asText());
+            assertEquals(3.5, groupB.path("score_sum").asDouble(), 0.0000001);
+            assertEquals(1.75, groupB.path("score_mean").asDouble(), 0.0000001);
+
+            output = Path.of(result.path("output_file").asText());
+            assertTrue(Files.readString(output).contains("3.5,1.75"));
+        } finally {
+            Files.deleteIfExists(input);
+            if (output != null) Files.deleteIfExists(output);
+        }
+    }
+
 }
