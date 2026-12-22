@@ -1062,7 +1062,7 @@ public final class Main {
             }
 
             scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
-            scanMetrics.fileReadNanos = reader.readNanos();
+            scanMetrics.fileReadNanos = parser.readNanos();
             scanMetrics.csvParseNanos = Math.max(0L, System.nanoTime() - scanStarted
                 - scanMetrics.fileReadNanos - scanMetrics.rowProcessingNanos
                 - scanMetrics.numericConversionNanos - scanMetrics.aggregationNanos);
@@ -1900,7 +1900,7 @@ public final class Main {
                 }
                 acc.rows++;
                 for (GroupAggregation aggregation : aggregations) {
-                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.size()) continue;
+                    if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.length) continue;
                     try {
                         long numericStarted = System.nanoTime();
                         double value = Double.parseDouble(record[aggregation.valueIndex].trim());
@@ -1917,7 +1917,7 @@ public final class Main {
                     - (scanMetrics.numericConversionNanos - numericStartedTotal)
                     - (scanMetrics.aggregationNanos - aggregationStartedTotal));
             }
-            scanMetrics.fileReadNanos = reader.readNanos();
+            scanMetrics.fileReadNanos = parser.readNanos();
         }
 
         scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
@@ -2736,6 +2736,7 @@ public final class Main {
         }
 
         List<String> headers() { return headers; }
+        long readNanos() { return reader.readNanos(); }
         String[] nextRecord() { return parser.parseNext(); }
 
         @Override
