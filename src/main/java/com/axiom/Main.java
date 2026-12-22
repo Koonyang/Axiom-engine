@@ -1169,7 +1169,7 @@ public final class Main {
         long integralDecimalSum;
 
         NumericAccumulator(boolean trackDecimalPrecision) {
-            // Keep integral inputs in a primitive accumulator. Most CSV metrics
+            // Fast-path integral inputs through a primitive accumulator. Most CSV metrics
             // are whole numbers, so decimal rounding needs only one BigDecimal
             // conversion per group rather than one allocation per input row.
             decimalSum = null;
