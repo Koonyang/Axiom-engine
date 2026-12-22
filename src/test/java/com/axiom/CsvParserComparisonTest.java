@@ -27,16 +27,15 @@ class CsvParserComparisonTest {
     @Test
     void univocityMatchesCommonsCsvAndReportsScanBenchmark() throws Exception {
         Path csv = tempDir.resolve("parser-benchmark.csv");
-        createFixture(csv, 100_000);
+        createFixture(csv, 400_000);
 
         Result commons = parseCommons(csv);
         Result univocity = parseUnivocity(csv);
         assertArrayEquals(commons.headers, univocity.headers);
         assertEquals(commons.rows, univocity.rows);
         assertEquals(commons.checksum, univocity.checksum);
-        assertTrue(Files.size(csv) >= 5L * 1024 * 1024, "fixture should be large enough to expose parser costs");
+        assertTrue(Files.size(csv) >= 20L * 1024 * 1024, "fixture should be at least 20 MiB");
 
-        // Warm both implementations before collecting alternating measurements.
         parseCommons(csv);
         parseUnivocity(csv);
         final int rounds = 10;
