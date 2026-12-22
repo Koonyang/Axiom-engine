@@ -7,6 +7,8 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
+import com.univocity.parsers.csv.CsvParser;
+import com.univocity.parsers.csv.CsvParserSettings;
 import java.io.*;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryPoolMXBean;
@@ -2714,6 +2716,35 @@ public final class Main {
         Future<JsonNode> f = TASKS.get(id);
         if (f == null) throw new IllegalArgumentException("작업을 찾을 수 없습니다.");
         return f;
+    }
+
+    private static final class ProfiledCsvReader implements AutoCloseable {
+        private final ProfiledReader reader;
+        private final CsvParser parser;
+        private final List<String> headers;
+
+        ProfiledCsvReader(Path file) throws IOException {
+            this.reader = new ProfiledReader(Files.newBufferedReader(file, StandardCharsets.UTF_8));
+            CsvParserSettings settings = new CsvParserSettings();
+            settings.setHeaderExtractionEnabled(true);
+            settings.setLineSeparatorDetectionEnabled(true);
+            settings.setSkipEmptyLines(true);
+            settings.setReadInputOnSeparateThread(false);
+            settings.setInputBufferSize(64 * 1024);
+            this.parser = new CsvParser(settings);
+            this.parser.beginParsing(reader);
+            String[] parsedHeaders = parser.getContext().headers();
+            this.headers = parsedHeaders == null ? List.of() : Arrays.asList(parsedHeaders);
+        }
+
+        List<String> headers() { return headers; }
+        String[] nextRecord() { return parser.parseNext(); }
+
+        @Override
+        public void close() throws IOException {
+            try { parser.stopParsing(); }
+            finally { reader.close(); }
+        }
     }
 
     private static Path readableDatasetFile(String name) {
