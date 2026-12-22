@@ -16,7 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;\nimport static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CsvParserComparisonTest {
@@ -30,7 +30,7 @@ class CsvParserComparisonTest {
 
         Result commons = parseCommons(csv);
         Result univocity = parseUnivocity(csv);
-        assertEquals(commons.headers, univocity.headers);
+        assertArrayEquals(commons.headers, univocity.headers);
         assertEquals(commons.rows, univocity.rows);
         assertEquals(commons.checksum, univocity.checksum);
         assertTrue(Files.size(csv) >= 5L * 1024 * 1024, "fixture should be large enough to expose parser costs");
