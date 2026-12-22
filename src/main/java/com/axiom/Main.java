@@ -507,8 +507,7 @@ public final class Main {
     private static boolean isStableNumericCsv(Path file, String keyColumn, String sequenceColumn,
                                                String order) throws IOException {
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
-        ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledReader reader = new ProfiledReader(Files.newBufferedReader(file, StandardCharsets.UTF_8));
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
              CSVParser parser = format.parse(reader)) {
             List<String> headers = parser.getHeaderNames();
             int keyIndex = headers.indexOf(keyColumn);
@@ -905,9 +904,6 @@ public final class Main {
             Arrays.fill(max, Double.NEGATIVE_INFINITY);
             long rows = 0;
             for (CSVRecord record : parser) {
-                long rowStarted = System.nanoTime();
-                long numericStartedTotal = scanMetrics.numericConversionNanos;
-                long aggregationStartedTotal = scanMetrics.aggregationNanos;
                 checkCancellation();
                 rows++;
                 for (int i = 0; i < Math.min(record.size(), cols.size()); i++) {
@@ -1010,7 +1006,8 @@ public final class Main {
         double resultMaterializationMs;
         double outputWriteMs;
         long responseBuildStarted;
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+        ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
+        try (ProfiledReader reader = new ProfiledReader(Files.newBufferedReader(file, StandardCharsets.UTF_8));
              CSVParser parser = format.parse(reader)) {
             List<String> headers = parser.getHeaderNames();
             validateCsvHeaders(headers);
@@ -1028,6 +1025,9 @@ public final class Main {
             Map<String, GroupAccumulator> groups = new LinkedHashMap<>();
             long rows = 0;
             for (CSVRecord record : parser) {
+                long rowStarted = System.nanoTime();
+                long numericStartedTotal = scanMetrics.numericConversionNanos;
+                long aggregationStartedTotal = scanMetrics.aggregationNanos;
                 checkCancellation();
                 rows++;
                 String key = groupIndex < record.size() ? record.get(groupIndex) : "";
@@ -1621,8 +1621,7 @@ public final class Main {
         List<String> headers;
         List<String[]> rows = new ArrayList<>();
         CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
-        ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledReader reader = new ProfiledReader(Files.newBufferedReader(input, StandardCharsets.UTF_8));
+        try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
              CSVParser parser = format.parse(reader)) {
             headers = parser.getHeaderNames();
             validateCsvHeaders(headers);
@@ -1837,7 +1836,8 @@ public final class Main {
         double resultMaterializationMs;
         double sortMs = 0.0;
         double outputWriteMs;
-        try (Reader reader = Files.newBufferedReader(input, StandardCharsets.UTF_8);
+        ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
+        try (ProfiledReader reader = new ProfiledReader(Files.newBufferedReader(input, StandardCharsets.UTF_8));
              CSVParser parser = format.parse(reader)) {
             headers = parser.getHeaderNames();
             validateCsvHeaders(headers);
