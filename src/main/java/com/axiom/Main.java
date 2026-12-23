@@ -72,11 +72,11 @@ public final class Main {
         addTool(tools, "preview_output_cleanup", "기본 30일 기준으로 Tigris 원본 수정 시각상 오래된 출력 파일과 회수 가능 용량을 미리 조회. older_than_days로 기준 변경 가능 (읽기 전용, 실제 삭제 없음)", cleanupPreviewSchema());
         addTool(tools, "analyze_dataset", "CSV 데이터 요약 통계", schema("file", "string"));
         addTool(tools, "benchmark_dataset", "서버 내부 합성 CSV 성능·정확성 검증 (5/20/25 MiB, wide_columns로 최대 256열)", benchmarkSchema());
-        addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다. profile_ms에 파일 읽기, CSV 파싱, 행 처리, 숫자 변환, 집계, 결과 구성, 파일 쓰기 시간을 포함합니다.", groupSchema());
+        addTool(tools, "group_dataset", "CSV 그룹 집계. response_format=compact은 columns와 배열형 rows로 반환하며 decimal_places로 숫자 결과를 반올림합니다. include_profile=true로 요청하면 파일 읽기, CSV 파싱, 행 처리, 숫자 변환, 집계, 결과 구성, 파일 쓰기 시간을 profile_ms로 반환합니다. 기본값 false.", groupSchema());
         addTool(tools, "read_dataset_chunk", "입력 CSV 또는 data/output의 처리 결과 CSV를 지정한 구간만 페이지 단위로 읽기", schema("file", "string", "offset", "integer", "limit", "integer"));
         addTool(tools, "sort_dataset", "CSV를 지정한 열 기준으로 정렬해 새 파일로 저장. sort_chunk_memory_budget_bytes로 외부 정렬 청크 예산(1~32MiB)을 선택할 수 있습니다.", sortSchema());
         addTool(tools, "filter_dataset", "CSV 행 필터링. file 필수, conditions(최대 20개), condition_logic(and/or), include_preview, preview_limit, response_format(json/csv)를 지원합니다. 조건 value는 문자열입니다.", filterSchema());
-        addTool(tools, "pipeline_dataset", "CSV 필터 → 그룹 집계 → 정렬을 한 번에 수행하고 최종 결과만 저장. 그룹 집계 파이프라인 profile_ms에 파일 읽기, CSV 파싱, 행 처리, 숫자 변환, 집계, 결과 구성, 정렬, 파일 쓰기 시간을 포함합니다.", pipelineSchema());
+        addTool(tools, "pipeline_dataset", "CSV 필터 → 그룹 집계 → 정렬을 한 번에 수행하고 최종 결과만 저장. 그룹 집계 파이프라인은 include_profile=true일 때 profile_ms에 파일 읽기, CSV 파싱, 행 처리, 숫자 변환, 집계, 결과 구성, 정렬, 파일 쓰기 시간을 반환합니다. 기본값 false.", pipelineSchema());
         addTool(tools, "transform_file", "CSV 열 선택·제거·이름 변경 후 새 파일 생성", transformSchema());
         addTool(tools, "add_column_dataset", "기존 숫자 열에 상수를 더하거나 빼거나 곱하거나 나눠 새 열을 생성", schema("file", "string", "new_column", "string", "source_column", "string", "operation", "string", "value", "number"));
         addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
@@ -173,6 +173,7 @@ public final class Main {
         props.putObject("response_format").put("type", "string")
             .set("enum", JSON.valueToTree(List.of("json", "compact")));
         props.putObject("decimal_places").put("type", "integer").put("minimum", 0).put("maximum", 12);
+        props.putObject("include_profile").put("type", "boolean").put("default", false);
         ArrayNode required = s.putArray("required");
         required.add("file");
         required.add("group_column");
@@ -1002,13 +1003,14 @@ public final class Main {
             }
         }
 
-        long scanStarted = System.nanoTime();
-        double scanAndAggregateMs;
-        double resultMaterializationMs;
-        double outputWriteMs;
-        long responseBuildStarted;
+        boolean includeProfile = a.path("include_profile").asBoolean(false);
+        long scanStarted = includeProfile ? System.nanoTime() : 0L;
+        double scanAndAggregateMs = 0.0;
+        double resultMaterializationMs = 0.0;
+        double outputWriteMs = 0.0;
+        long responseBuildStarted = 0L;
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledCsvReader parser = new ProfiledCsvReader(file)) {
+        try (ProfiledCsvReader parser = new ProfiledCsvReader(file, includeProfile)) {
             List<String> headers = parser.headers();
             validateCsvHeaders(headers);
             int groupIndex = headers.indexOf(groupColumn);
@@ -1026,7 +1028,7 @@ public final class Main {
             long rows = 0;
             String[] record;
             while ((record = parser.nextRecord()) != null) {
-                long rowStarted = System.nanoTime();
+                long rowStarted = includeProfile ? System.nanoTime() : 0L;
                 long numericStartedTotal = scanMetrics.numericConversionNanos;
                 long aggregationStartedTotal = scanMetrics.aggregationNanos;
                 checkCancellation();
@@ -1044,29 +1046,31 @@ public final class Main {
                 for (GroupAggregation aggregation : aggregations) {
                     if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.length) continue;
                     try {
-                        long numericStarted = System.nanoTime();
+                        long numericStarted = includeProfile ? System.nanoTime() : 0L;
                         double value = Double.parseDouble(record[aggregation.valueIndex].trim());
-                        scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
+                        if (includeProfile) scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
                         if (Double.isFinite(value)) {
-                            long aggregationStarted = System.nanoTime();
+                            long aggregationStarted = includeProfile ? System.nanoTime() : 0L;
                             NumericAccumulator metric = acc.metrics.computeIfAbsent(
                                 aggregation.outputName, ignored -> new NumericAccumulator(hasDecimalPlaces));
                             metric.add(value, hasDecimalPlaces);
-                            scanMetrics.aggregationNanos += System.nanoTime() - aggregationStarted;
+                            if (includeProfile) scanMetrics.aggregationNanos += System.nanoTime() - aggregationStarted;
                         }
                     } catch (NumberFormatException ignored) { }
                 }
-                scanMetrics.rowProcessingNanos += Math.max(0L, System.nanoTime() - rowStarted
+                if (includeProfile) scanMetrics.rowProcessingNanos += Math.max(0L, System.nanoTime() - rowStarted
                     - (scanMetrics.numericConversionNanos - numericStartedTotal)
                     - (scanMetrics.aggregationNanos - aggregationStartedTotal));
             }
 
-            scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
-            scanMetrics.fileReadNanos = parser.readNanos();
-            scanMetrics.csvParseNanos = Math.max(0L, System.nanoTime() - scanStarted
-                - scanMetrics.fileReadNanos - scanMetrics.rowProcessingNanos
-                - scanMetrics.numericConversionNanos - scanMetrics.aggregationNanos);
-            long materializationStarted = System.nanoTime();
+            if (includeProfile) {
+                scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
+                scanMetrics.fileReadNanos = parser.readNanos();
+                scanMetrics.csvParseNanos = Math.max(0L, System.nanoTime() - scanStarted
+                    - scanMetrics.fileReadNanos - scanMetrics.rowProcessingNanos
+                    - scanMetrics.numericConversionNanos - scanMetrics.aggregationNanos);
+            }
+            long materializationStarted = includeProfile ? System.nanoTime() : 0L;
             ArrayNode results = JSON.createArrayNode();
             List<String> outputColumns = new ArrayList<>();
             outputColumns.add(groupColumn);
@@ -1112,8 +1116,8 @@ public final class Main {
                 }
             }
 
-            resultMaterializationMs = (System.nanoTime() - materializationStarted) / 1_000_000.0;
-            long outputWriteStarted = System.nanoTime();
+            if (includeProfile) resultMaterializationMs = (System.nanoTime() - materializationStarted) / 1_000_000.0;
+            long outputWriteStarted = includeProfile ? System.nanoTime() : 0L;
             Path output = outputFile("grouped-" + UUID.randomUUID() + ".csv");
             try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
@@ -1134,8 +1138,8 @@ public final class Main {
                 throw e;
             }
 
-            outputWriteMs = (System.nanoTime() - outputWriteStarted) / 1_000_000.0;
-            responseBuildStarted = System.nanoTime();
+            if (includeProfile) outputWriteMs = (System.nanoTime() - outputWriteStarted) / 1_000_000.0;
+            responseBuildStarted = includeProfile ? System.nanoTime() : 0L;
             ObjectNode result = JSON.createObjectNode();
             result.put("success", true);
             result.put("rows_processed", rows);
@@ -1169,12 +1173,14 @@ public final class Main {
                 result.set("groups", results);
                 result.set("output_columns", JSON.valueToTree(outputColumns));
             }
-            ObjectNode profile = result.putObject("profile_ms");
-            profile.put("scan_and_aggregate", scanAndAggregateMs);
-            scanMetrics.writeTo(profile);
-            profile.put("result_materialization", resultMaterializationMs);
-            profile.put("output_write", outputWriteMs);
-            profile.put("response_build", (System.nanoTime() - responseBuildStarted) / 1_000_000.0);
+            if (includeProfile) {
+                ObjectNode profile = result.putObject("profile_ms");
+                profile.put("scan_and_aggregate", scanAndAggregateMs);
+                scanMetrics.writeTo(profile);
+                profile.put("result_materialization", resultMaterializationMs);
+                profile.put("output_write", outputWriteMs);
+                profile.put("response_build", (System.nanoTime() - responseBuildStarted) / 1_000_000.0);
+            }
             result.put("execution_ms", (System.nanoTime() - executionStarted) / 1_000_000.0);
             return result;
         }
@@ -1586,6 +1592,7 @@ public final class Main {
         ArrayNode ar = agg.putArray("required"); ar.add("operation");
         agg.put("additionalProperties", false);
         gp.putObject("decimal_places").put("type", "integer").put("minimum", 0).put("maximum", 12);
+        p.putObject("include_profile").put("type", "boolean").put("default", false);
         ArrayNode groupRequired = group.putArray("required");
         groupRequired.add("group_column"); groupRequired.add("aggregations");
         group.put("additionalProperties", false);
@@ -1831,13 +1838,14 @@ public final class Main {
         Map<String, GroupAccumulator> grouped = new LinkedHashMap<>();
         long inputRows = 0;
         long filteredRows = 0;
-        long scanStarted = System.nanoTime();
-        double scanAndAggregateMs;
-        double resultMaterializationMs;
+        boolean includeProfile = a.path("include_profile").asBoolean(false);
+        long scanStarted = includeProfile ? System.nanoTime() : 0L;
+        double scanAndAggregateMs = 0.0;
+        double resultMaterializationMs = 0.0;
         double sortMs = 0.0;
-        double outputWriteMs;
+        double outputWriteMs = 0.0;
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledCsvReader parser = new ProfiledCsvReader(input)) {
+        try (ProfiledCsvReader parser = new ProfiledCsvReader(input, includeProfile)) {
             headers = parser.headers();
             validateCsvHeaders(headers);
             groupIndex = headers.indexOf(groupColumn);
@@ -1864,7 +1872,7 @@ public final class Main {
 
             String[] record;
             while ((record = parser.nextRecord()) != null) {
-                long rowStarted = System.nanoTime();
+                long rowStarted = includeProfile ? System.nanoTime() : 0L;
                 long numericStartedTotal = scanMetrics.numericConversionNanos;
                 long aggregationStartedTotal = scanMetrics.aggregationNanos;
                 checkCancellation();
@@ -1885,7 +1893,7 @@ public final class Main {
                     }
                 }
                 if (!matches) {
-                    scanMetrics.rowProcessingNanos += Math.max(0L, System.nanoTime() - rowStarted);
+                    if (includeProfile) scanMetrics.rowProcessingNanos += Math.max(0L, System.nanoTime() - rowStarted);
                     continue;
                 }
                 filteredRows++;
@@ -1902,29 +1910,31 @@ public final class Main {
                 for (GroupAggregation aggregation : aggregations) {
                     if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.length) continue;
                     try {
-                        long numericStarted = System.nanoTime();
+                        long numericStarted = includeProfile ? System.nanoTime() : 0L;
                         double value = Double.parseDouble(record[aggregation.valueIndex].trim());
-                        scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
+                        if (includeProfile) scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
                         if (!Double.isFinite(value)) continue;
-                        long aggregationStarted = System.nanoTime();
+                        long aggregationStarted = includeProfile ? System.nanoTime() : 0L;
                         NumericAccumulator metric = acc.metrics.computeIfAbsent(
                             aggregation.outputName, ignored -> new NumericAccumulator(decimals >= 0));
                         metric.add(value, decimals >= 0);
-                        scanMetrics.aggregationNanos += System.nanoTime() - aggregationStarted;
+                        if (includeProfile) scanMetrics.aggregationNanos += System.nanoTime() - aggregationStarted;
                     } catch (NumberFormatException ignored) { }
                 }
-                scanMetrics.rowProcessingNanos += Math.max(0L, System.nanoTime() - rowStarted
+                if (includeProfile) scanMetrics.rowProcessingNanos += Math.max(0L, System.nanoTime() - rowStarted
                     - (scanMetrics.numericConversionNanos - numericStartedTotal)
                     - (scanMetrics.aggregationNanos - aggregationStartedTotal));
             }
-            scanMetrics.fileReadNanos = parser.readNanos();
+            if (includeProfile) scanMetrics.fileReadNanos = parser.readNanos();
         }
 
-        scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
-        scanMetrics.csvParseNanos = Math.max(0L, System.nanoTime() - scanStarted
-            - scanMetrics.fileReadNanos - scanMetrics.rowProcessingNanos
-            - scanMetrics.numericConversionNanos - scanMetrics.aggregationNanos);
-        long materializationStarted = System.nanoTime();
+        if (includeProfile) {
+            scanAndAggregateMs = (System.nanoTime() - scanStarted) / 1_000_000.0;
+            scanMetrics.csvParseNanos = Math.max(0L, System.nanoTime() - scanStarted
+                - scanMetrics.fileReadNanos - scanMetrics.rowProcessingNanos
+                - scanMetrics.numericConversionNanos - scanMetrics.aggregationNanos);
+        }
+        long materializationStarted = includeProfile ? System.nanoTime() : 0L;
         ArrayNode steps = JSON.createArrayNode();
         if (filters.isArray() && !filters.isEmpty()) {
             ObjectNode step = steps.addObject();
@@ -1971,9 +1981,9 @@ public final class Main {
         groupStep.put("input_rows", filteredRows);
         groupStep.put("output_rows", rows.size());
 
-        resultMaterializationMs = (System.nanoTime() - materializationStarted) / 1_000_000.0;
+        if (includeProfile) resultMaterializationMs = (System.nanoTime() - materializationStarted) / 1_000_000.0;
         if (sort.isObject()) {
-            long sortStarted = System.nanoTime();
+            long sortStarted = includeProfile ? System.nanoTime() : 0L;
             String column = requiredText(sort, "column");
             String sortType = requiredText(sort, "sort_type").toLowerCase(Locale.ROOT);
             String order = requiredText(sort, "order").toLowerCase(Locale.ROOT);
@@ -1988,10 +1998,10 @@ public final class Main {
             sortStep.put("name", "sort");
             sortStep.put("input_rows", rows.size());
             sortStep.put("output_rows", rows.size());
-            sortMs = (System.nanoTime() - sortStarted) / 1_000_000.0;
+            if (includeProfile) sortMs = (System.nanoTime() - sortStarted) / 1_000_000.0;
         }
 
-        long outputWriteStarted = System.nanoTime();
+        long outputWriteStarted = includeProfile ? System.nanoTime() : 0L;
         Path output = outputFile("pipeline-" + UUID.randomUUID() + ".csv");
         try (Writer writer = new BufferedWriter(Files.newBufferedWriter(output, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 64 * 1024);
@@ -2006,8 +2016,8 @@ public final class Main {
             throw e;
         }
 
-        outputWriteMs = (System.nanoTime() - outputWriteStarted) / 1_000_000.0;
-        long responseBuildStarted = System.nanoTime();
+        if (includeProfile) outputWriteMs = (System.nanoTime() - outputWriteStarted) / 1_000_000.0;
+        long responseBuildStarted = includeProfile ? System.nanoTime() : 0L;
         ObjectNode result = JSON.createObjectNode();
         result.put("success", true);
         result.put("input_rows", inputRows);
@@ -2022,13 +2032,15 @@ public final class Main {
         }
         result.put("preview_rows", preview.size());
         result.put("pipeline_mode", "streaming_group_single_read_single_write");
-        ObjectNode profile = result.putObject("profile_ms");
-        profile.put("scan_filter_aggregate", scanAndAggregateMs);
-        scanMetrics.writeTo(profile);
-        profile.put("result_materialization", resultMaterializationMs);
-        profile.put("sort", sortMs);
-        profile.put("output_write", outputWriteMs);
-        profile.put("response_build", (System.nanoTime() - responseBuildStarted) / 1_000_000.0);
+        if (includeProfile) {
+            ObjectNode profile = result.putObject("profile_ms");
+            profile.put("scan_filter_aggregate", scanAndAggregateMs);
+            scanMetrics.writeTo(profile);
+            profile.put("result_materialization", resultMaterializationMs);
+            profile.put("sort", sortMs);
+            profile.put("output_write", outputWriteMs);
+            profile.put("response_build", (System.nanoTime() - responseBuildStarted) / 1_000_000.0);
+        }
         result.put("execution_ms", (System.nanoTime() - executionStarted) / 1_000_000.0);
         return result;
     }
@@ -2717,12 +2729,15 @@ public final class Main {
     }
 
     private static final class ProfiledCsvReader implements AutoCloseable {
-        private final ProfiledReader reader;
+        private final Reader reader;
+        private final ProfiledReader profiledReader;
         private final CsvParser parser;
         private final List<String> headers;
 
-        ProfiledCsvReader(Path file) throws IOException {
-            this.reader = new ProfiledReader(Files.newBufferedReader(file, StandardCharsets.UTF_8));
+        ProfiledCsvReader(Path file, boolean includeProfile) throws IOException {
+            Reader source = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+            this.profiledReader = includeProfile ? new ProfiledReader(source) : null;
+            this.reader = includeProfile ? profiledReader : source;
             CsvParserSettings settings = new CsvParserSettings();
             settings.setHeaderExtractionEnabled(true);
             settings.setLineSeparatorDetectionEnabled(true);
@@ -2737,7 +2752,7 @@ public final class Main {
         }
 
         List<String> headers() { return headers; }
-        long readNanos() { return reader.readNanos(); }
+        long readNanos() { return profiledReader == null ? 0L : profiledReader.readNanos(); }
         String[] nextRecord() { return parser.parseNext(); }
 
         @Override
