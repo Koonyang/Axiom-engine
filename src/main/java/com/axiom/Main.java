@@ -2727,6 +2727,7 @@ public final class Main {
             settings.setHeaderExtractionEnabled(true);
             settings.setLineSeparatorDetectionEnabled(true);
             settings.setSkipEmptyLines(true);
+            settings.setNormalizeLineEndingsWithinQuotes(false);
             settings.setReadInputOnSeparateThread(false);
             settings.setInputBufferSize(64 * 1024);
             this.parser = new CsvParser(settings);
