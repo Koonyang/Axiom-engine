@@ -39,6 +39,7 @@ class PipelineDatasetTest {
 
             Method method = Main.class.getDeclaredMethod("pipelineDataset", JsonNode.class);
             method.setAccessible(true);
+            args.put("include_profile", true);
             JsonNode result = (JsonNode) method.invoke(null, args);
             assertTrue(result.path("success").asBoolean());
             assertEquals(4, result.path("input_rows").asInt());
