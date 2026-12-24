@@ -1,5 +1,7 @@
 package com.axiom;
 
+import static com.axiom.CsvFilterSupport.matches;
+
 import static com.axiom.GroupAggregationSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -2287,36 +2289,6 @@ public final class Main {
         }
     }
 
-    private static boolean compare(String x, String op, String y) {
-        String normalized = switch (op.trim().toLowerCase(Locale.ROOT)) {
-            case "=", "==" -> "eq";
-            case "!=", "<>" -> "ne";
-            case ">" -> "gt";
-            case ">=" -> "gte";
-            case "<" -> "lt";
-            case "<=" -> "lte";
-            default -> op.trim().toLowerCase(Locale.ROOT);
-        };
-        try {
-            double a = Double.parseDouble(x), b = Double.parseDouble(y);
-            return switch (normalized) {
-                case "eq" -> a == b;
-                case "ne" -> a != b;
-                case "gt" -> a > b;
-                case "gte" -> a >= b;
-                case "lt" -> a < b;
-                case "lte" -> a <= b;
-                default -> false;
-            };
-        } catch (NumberFormatException e) {
-            return switch (normalized) {
-                case "eq" -> x.equals(y);
-                case "ne" -> !x.equals(y);
-                case "contains" -> x.contains(y);
-                default -> false;
-            };
-        }
-    }
 
     private static ObjectNode addColumnDataset(JsonNode a) throws IOException {
         Path input = readableDatasetFile(requiredText(a, "file"));
