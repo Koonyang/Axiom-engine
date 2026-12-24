@@ -2299,57 +2299,19 @@ public final class Main {
 
 
     private static Path readableDatasetFile(String name) {
-        if (name.startsWith("data/output/")) {
-            String filename = name.substring("data/output/".length());
-            if (filename.isBlank() || filename.contains("/") || filename.contains("\\")
-                    || filename.equals(".") || filename.equals(".."))
-                throw new IllegalArgumentException("출력 파일은 data/output 바로 아래의 파일만 읽을 수 있습니다.");
-            try {
-                Path outputRoot = OUTPUT.toRealPath();
-                Path p = OUTPUT.resolve(filename).normalize();
-                if (!p.startsWith(OUTPUT) || !Files.isRegularFile(p))
-                    throw new IllegalArgumentException("data/output 내부의 기존 파일만 읽을 수 있습니다.");
-                Path real = p.toRealPath();
-                if (!real.startsWith(outputRoot))
-                    throw new IllegalArgumentException("심볼릭 링크를 통한 출력 파일 접근은 허용되지 않습니다.");
-                return real;
-            } catch (IOException e) {
-                throw new IllegalArgumentException("출력 파일 경로를 확인할 수 없습니다.", e);
-            }
-        }
-        return inputFile(name);
+        return DatasetPathSupport.readableDatasetFile(name, INPUT, OUTPUT);
     }
 
     private static Path inputFile(String name) {
-        if (name.contains("/") || name.contains("\\") || name.equals(".") || name.equals(".."))
-            throw new IllegalArgumentException("입력 파일명만 지정할 수 있습니다.");
-        try {
-            Path inputRoot = INPUT.toRealPath();
-            Path p = INPUT.resolve(name).normalize();
-            if (!p.startsWith(INPUT) || !Files.isRegularFile(p))
-                throw new IllegalArgumentException("data/input 내부의 기존 파일만 사용할 수 있습니다.");
-            Path real = p.toRealPath();
-            if (!real.startsWith(inputRoot))
-                throw new IllegalArgumentException("심볼릭 링크를 통한 입력 파일 접근은 허용되지 않습니다.");
-            return real;
-        } catch (IOException e) {
-            throw new IllegalArgumentException("입력 파일 경로를 확인할 수 없습니다.", e);
-        }
+        return DatasetPathSupport.inputFile(name, INPUT);
     }
 
     private static Path outputFile(String name) throws IOException {
-        if (name.isBlank() || name.contains("/") || name.contains("\\") || name.equals(".") || name.equals(".."))
-            throw new IllegalArgumentException("출력 파일명만 지정할 수 있습니다.");
-        Files.createDirectories(OUTPUT);
-        if (Files.isSymbolicLink(OUTPUT))
-            throw new IllegalArgumentException("출력 폴더가 심볼릭 링크이면 사용할 수 없습니다.");
-        Path p = OUTPUT.resolve(name).normalize();
-        if (!p.startsWith(OUTPUT) || Files.isSymbolicLink(p))
-            throw new IllegalArgumentException("잘못된 출력 경로 또는 심볼릭 링크입니다.");
-        return p;
+        return DatasetPathSupport.outputFile(name, OUTPUT);
     }
 
     private static int requiredInt(JsonNode n, String key) {
+
         JsonNode value = n.get(key);
         if (value == null || !value.isIntegralNumber() || !value.canConvertToInt())
             throw new IllegalArgumentException("필수 정수 누락 또는 범위 초과: " + key);
