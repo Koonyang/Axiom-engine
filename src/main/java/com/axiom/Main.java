@@ -1047,7 +1047,9 @@ public final class Main {
                     if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.length) continue;
                     try {
                         long numericStarted = includeProfile ? System.nanoTime() : 0L;
-                        double value = Double.parseDouble(record[aggregation.valueIndex].trim());
+                        String numericText = record[aggregation.valueIndex];
+                        if (numericText == null || numericText.isBlank()) continue;
+                        double value = Double.parseDouble(numericText.trim());
                         if (includeProfile) scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
                         if (Double.isFinite(value)) {
                             long aggregationStarted = includeProfile ? System.nanoTime() : 0L;
@@ -1911,7 +1913,9 @@ public final class Main {
                     if (aggregation.valueIndex < 0 || aggregation.valueIndex >= record.length) continue;
                     try {
                         long numericStarted = includeProfile ? System.nanoTime() : 0L;
-                        double value = Double.parseDouble(record[aggregation.valueIndex].trim());
+                        String numericText = record[aggregation.valueIndex];
+                        if (numericText == null || numericText.isBlank()) continue;
+                        double value = Double.parseDouble(numericText.trim());
                         if (includeProfile) scanMetrics.numericConversionNanos += System.nanoTime() - numericStarted;
                         if (!Double.isFinite(value)) continue;
                         long aggregationStarted = includeProfile ? System.nanoTime() : 0L;
@@ -2742,6 +2746,10 @@ public final class Main {
             settings.setHeaderExtractionEnabled(true);
             settings.setLineSeparatorDetectionEnabled(true);
             settings.setSkipEmptyLines(true);
+            settings.setCommentProcessingEnabled(false);
+            settings.setIgnoreLeadingWhitespaces(false);
+            settings.setIgnoreTrailingWhitespaces(false);
+            settings.setMaxCharsPerColumn(-1);
             settings.setNormalizeLineEndingsWithinQuotes(false);
             settings.setReadInputOnSeparateThread(false);
             settings.setInputBufferSize(64 * 1024);
