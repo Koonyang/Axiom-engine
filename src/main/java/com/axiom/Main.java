@@ -1012,7 +1012,7 @@ public final class Main {
         double outputWriteMs = 0.0;
         long responseBuildStarted = 0L;
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledCsvReader parser = new ProfiledCsvReader(file, includeProfile)) {
+        try (CsvReadSupport.ProfiledCsvReader parser = new CsvReadSupport.ProfiledCsvReader(file, includeProfile)) {
             List<String> headers = parser.headers();
             validateCsvHeaders(headers);
             int groupIndex = headers.indexOf(groupColumn);
@@ -1190,21 +1190,7 @@ public final class Main {
         }
     }
 
-    private static final class ProfiledReader extends FilterReader {
-        private long readNanos;
-        ProfiledReader(Reader reader) { super(reader); }
-        @Override public int read(char[] buffer, int offset, int length) throws IOException {
-            long started = System.nanoTime();
-            try { return super.read(buffer, offset, length); }
-            finally { readNanos += System.nanoTime() - started; }
-        }
-        @Override public int read() throws IOException {
-            long started = System.nanoTime();
-            try { return super.read(); }
-            finally { readNanos += System.nanoTime() - started; }
-        }
-        long readNanos() { return readNanos; }
-    }
+
 
     private static final class ScanPhaseMetrics {
         long fileReadNanos;
@@ -1777,7 +1763,7 @@ public final class Main {
         double sortMs = 0.0;
         double outputWriteMs = 0.0;
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
-        try (ProfiledCsvReader parser = new ProfiledCsvReader(input, includeProfile)) {
+        try (CsvReadSupport.ProfiledCsvReader parser = new CsvReadSupport.ProfiledCsvReader(input, includeProfile)) {
             headers = parser.headers();
             validateCsvHeaders(headers);
             groupIndex = headers.indexOf(groupColumn);
@@ -2662,51 +2648,7 @@ public final class Main {
         return f;
     }
 
-    private static final class ProfiledCsvReader implements AutoCloseable {
-        private final Reader reader;
-        private final ProfiledReader profiledReader;
-        private final CsvParser parser;
-        private final List<String> headers;
 
-        ProfiledCsvReader(Path file, boolean includeProfile) throws IOException {
-            Reader source = Files.newBufferedReader(file, StandardCharsets.UTF_8);
-            this.profiledReader = includeProfile ? new ProfiledReader(source) : null;
-            this.reader = includeProfile ? profiledReader : source;
-            CsvParserSettings settings = new CsvParserSettings();
-            settings.setHeaderExtractionEnabled(true);
-            settings.setLineSeparatorDetectionEnabled(true);
-            settings.setSkipEmptyLines(true);
-            settings.setCommentProcessingEnabled(false);
-            settings.setIgnoreLeadingWhitespaces(false);
-            settings.setIgnoreTrailingWhitespaces(false);
-            settings.setMaxCharsPerColumn(-1);
-            settings.setNormalizeLineEndingsWithinQuotes(false);
-            settings.setReadInputOnSeparateThread(false);
-            settings.setInputBufferSize(64 * 1024);
-            this.parser = new CsvParser(settings);
-            this.parser.beginParsing(reader);
-            String[] parsedHeaders = parser.getContext().headers();
-            this.headers = parsedHeaders == null ? List.of() : Arrays.asList(parsedHeaders);
-        }
-
-        List<String> headers() { return headers; }
-        long readNanos() { return profiledReader == null ? 0L : profiledReader.readNanos(); }
-        String[] nextRecord() {
-            String[] record = parser.parseNext();
-            if (record != null) {
-                for (int i = 0; i < record.length; i++) {
-                    if (record[i] == null) record[i] = "";
-                }
-            }
-            return record;
-        }
-
-        @Override
-        public void close() throws IOException {
-            try { parser.stopParsing(); }
-            finally { reader.close(); }
-        }
-    }
 
     private static Path readableDatasetFile(String name) {
         if (name.startsWith("data/output/")) {
