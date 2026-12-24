@@ -2176,7 +2176,27 @@ public final class Main {
 
     
 
-    private static ObjectNode submit(JsonNode a) {
+    private static JsonNode runAsyncTool(String name, JsonNode arguments) throws Exception {
+        JsonNode result = switch (name) {
+            case "calculate" -> calculate(arguments);
+            case "matrix_operation" -> matrix(arguments);
+            case "analyze_dataset" -> analyze(arguments);
+            case "group_dataset" -> groupDataset(arguments);
+            case "read_dataset_chunk" -> readDatasetChunk(arguments);
+            case "sort_dataset" -> sortDataset(arguments);
+            case "filter_dataset" -> filter(arguments);
+            case "transform_file" -> transform(arguments);
+            case "add_column_dataset" -> addColumnDataset(arguments);
+            default -> throw new IllegalArgumentException("지원하지 않는 비동기 도구입니다: " + name);
+        };
+        if (Set.of("analyze_dataset", "group_dataset", "sort_dataset", "filter_dataset",
+                "transform_file", "add_column_dataset").contains(name)) {
+            R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
+        }
+        return result;
+    }
+
+    private static synchronized ObjectNode submit(JsonNode a) {
         return TaskExecutionSupport.submit(a, JSON, JOBS, TASKS, TASK_COMPLETED_AT,
                 MAX_TRACKED_TASKS, TASK_RESULT_TTL_MS, Main::runAsyncTool);
     }
