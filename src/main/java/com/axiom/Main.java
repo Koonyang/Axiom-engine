@@ -42,9 +42,6 @@ public final class Main {
         }, new ThreadPoolExecutor.AbortPolicy());
     private static final Map<String, Future<JsonNode>> TASKS = new ConcurrentHashMap<>();
     private static final Map<String, Long> TASK_COMPLETED_AT = new ConcurrentHashMap<>();
-    private static final int CSV_PAGE_INDEX_STRIDE = 256;
-    private static final int MAX_CSV_PAGE_INDEXES = 32;
-    private static final Map<String, CsvPageIndex> CSV_PAGE_INDEXES = new ConcurrentHashMap<>();
     private static final Path ROOT = Paths.get("").toAbsolutePath().normalize();
     private static final Path INPUT = ROOT.resolve("data/input").normalize();
     private static final Path OUTPUT = ROOT.resolve("data/output").normalize();
@@ -1053,10 +1050,6 @@ public final class Main {
         }
     }
 
-    private record CsvPageIndex(long fileSize, long modifiedNanos,
-                                List<Long> checkpoints, long rowCount) {}
-    private record CsvPageIndexLookup(CsvPageIndex index, boolean cacheHit, long buildNanos) {}
-
     private static ObjectNode readDatasetChunk(JsonNode a) throws IOException {
         Path file = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(file);
@@ -1080,8 +1073,8 @@ public final class Main {
             validateCsvHeaders(headers);
         }
 
-        CsvPageIndexLookup indexLookup = getCsvPageIndex(file);
-        CsvPageIndex index = indexLookup.index();
+        CsvPageIndexSupport.CsvPageIndexLookup indexLookup = CsvPageIndexSupport.getCsvPageIndex(file, Main::checkCancellation);
+        CsvPageIndexSupport.CsvPageIndex index = indexLookup.index();
         long pageReadStarted = System.nanoTime();
         ArrayNode rows = JSON.createArrayNode();
         long returned = 0;
@@ -1116,106 +1109,14 @@ public final class Main {
         result.put("next_offset", offset + returned);
         result.put("has_more", offset + returned < index.rowCount());
         result.put("total_rows", index.rowCount());
-        result.put("page_index_stride", CSV_PAGE_INDEX_STRIDE);
+        result.put("page_index_stride", CsvPageIndexSupport.PAGE_INDEX_STRIDE);
         result.put("index_cache_hit", indexLookup.cacheHit());
         result.put("index_build_ms", indexLookup.buildNanos() / 1_000_000.0);
         result.put("page_read_ms", (System.nanoTime() - pageReadStarted) / 1_000_000.0);
         return result;
     }
 
-    private static CsvPageIndexLookup getCsvPageIndex(Path file) throws IOException {
-        Path canonical = file.toRealPath();
-        long size = Files.size(canonical);
-        long modified = Files.getLastModifiedTime(canonical).to(java.util.concurrent.TimeUnit.NANOSECONDS);
-        String key = canonical.toString();
-        CsvPageIndex cached = CSV_PAGE_INDEXES.get(key);
-        if (cached != null && cached.fileSize() == size && cached.modifiedNanos() == modified)
-            return new CsvPageIndexLookup(cached, true, 0L);
-
-        long buildStarted = System.nanoTime();
-        List<Long> checkpoints = new ArrayList<>();
-        long rowCount = 0;
-        try (PushbackInputStream input = new PushbackInputStream(
-                new BufferedInputStream(Files.newInputStream(canonical), 64 * 1024), 1)) {
-            CsvRecordBoundary header = nextCsvRecord(input, 0L); // skip header
-            long position = header == null ? size : header.end();
-            while (position < size) {
-                checkCancellation();
-                CsvRecordBoundary record = nextCsvRecord(input, position);
-                if (record == null || record.end() <= position) break;
-                // Apache Commons CSV ignores physically empty lines by default.
-                if (!record.empty()) {
-                    if (rowCount % CSV_PAGE_INDEX_STRIDE == 0) checkpoints.add(record.start());
-                    rowCount++;
-                }
-                position = record.end();
-            }
-        }
-        CsvPageIndex built = new CsvPageIndex(size, modified, List.copyOf(checkpoints), rowCount);
-        if (CSV_PAGE_INDEXES.size() >= MAX_CSV_PAGE_INDEXES && !CSV_PAGE_INDEXES.containsKey(key) && !CSV_PAGE_INDEXES.isEmpty())
-            CSV_PAGE_INDEXES.remove(CSV_PAGE_INDEXES.keySet().iterator().next());
-        CSV_PAGE_INDEXES.put(key, built);
-        return new CsvPageIndexLookup(built, false, System.nanoTime() - buildStarted);
-    }
-
-    private record CsvRecordBoundary(long start, long end, boolean empty) {}
-
-    // Reads sequentially through a large buffer. Pushback is limited to one byte
-    // for quote/CR lookahead, avoiding the per-byte random seeks of RandomAccessFile.
-    private static CsvRecordBoundary nextCsvRecord(PushbackInputStream input, long start) throws IOException {
-        long position = start;
-        boolean inQuotes = false;
-        boolean atFieldStart = true;
-        boolean hasContent = false;
-        boolean consumed = false;
-        while (true) {
-            int value = input.read();
-            if (value < 0) {
-                return consumed ? new CsvRecordBoundary(start, position, !hasContent) : null;
-            }
-            position++;
-            consumed = true;
-            if (inQuotes) {
-                if (value == '"') {
-                    int next = input.read();
-                    if (next == '"') {
-                        position++;
-                        hasContent = true;
-                        continue;
-                    }
-                    inQuotes = false;
-                    if (next >= 0) {
-                        input.unread(next);
-                    }
-                } else {
-                    hasContent = true;
-                }
-                continue;
-            }
-            if (value == '"' && atFieldStart) {
-                inQuotes = true;
-                atFieldStart = false;
-                hasContent = true;
-            } else if (value == ',') {
-                atFieldStart = true;
-                hasContent = true;
-            } else if (value == '\n' || value == '\r') {
-                if (value == '\r') {
-                    int next = input.read();
-                    if (next == '\n') {
-                        position++;
-                    } else if (next >= 0) {
-                        input.unread(next);
-                    }
-                }
-                return new CsvRecordBoundary(start, position, !hasContent);
-            } else {
-                atFieldStart = false;
-                hasContent = true;
-            }
-        }
-    }
-
+    
     private static ObjectNode filter(JsonNode a) throws IOException {
         Path in = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(in);
