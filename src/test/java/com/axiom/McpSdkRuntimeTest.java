@@ -34,7 +34,7 @@ class McpSdkRuntimeTest {
             assertTrue(group.inputSchema().containsKey("properties"));
             assertFalse(group.inputSchema().isEmpty());
 
-            var cleanupSchemaMethod = Main.class.getDeclaredMethod("cleanupPreviewSchema");
+            var cleanupSchemaMethod = ToolSchemas.class.getDeclaredMethod("cleanupPreviewSchema");
             cleanupSchemaMethod.setAccessible(true);
             com.fasterxml.jackson.databind.JsonNode cleanupSchema =
                 (com.fasterxml.jackson.databind.JsonNode) cleanupSchemaMethod.invoke(null);
