@@ -1079,8 +1079,8 @@ public final class Main {
         ArrayNode rows = JSON.createArrayNode();
         long returned = 0;
         if (offset < index.rowCount()) {
-            long checkpointRow = (offset / CSV_PAGE_INDEX_STRIDE) * CSV_PAGE_INDEX_STRIDE;
-            int checkpointIndex = Math.toIntExact(offset / CSV_PAGE_INDEX_STRIDE);
+            long checkpointRow = (offset / CsvPageIndexSupport.PAGE_INDEX_STRIDE) * CsvPageIndexSupport.PAGE_INDEX_STRIDE;
+            int checkpointIndex = Math.toIntExact(offset / CsvPageIndexSupport.PAGE_INDEX_STRIDE);
             long byteOffset = index.checkpoints().get(checkpointIndex);
             try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ)) {
                 channel.position(byteOffset);
