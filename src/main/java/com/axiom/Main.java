@@ -1,5 +1,7 @@
 package com.axiom;
 
+import static com.axiom.CsvFilterSupport.matches;
+
 import static com.axiom.GroupAggregationSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -1417,7 +1419,7 @@ public final class Main {
                 boolean matches = "and".equals(logic);
                 for (int i = 0; i < conditions.size(); i++) {
                     boolean current = indexes[i] < record.size()
-                        && compare(record.get(indexes[i]).trim(), operators[i], values[i]);
+                        && matches(record.get(indexes[i]).trim(), operators[i], values[i]);
                     if ("and".equals(logic)) matches &= current;
                     else matches |= current;
                     if (("and".equals(logic) && !matches) || ("or".equals(logic) && matches)) break;
@@ -1577,7 +1579,7 @@ public final class Main {
                 checkCancellation();
                 boolean match = "and".equals(logic);
                 for (int i = 0; i < indexes.length; i++) {
-                    boolean current = compare(row[indexes[i]].trim(), operators[i], values[i]);
+                    boolean current = matches(row[indexes[i]].trim(), operators[i], values[i]);
                     if ("and".equals(logic)) match &= current; else match |= current;
                     if (("and".equals(logic) && !match) || ("or".equals(logic) && match)) break;
                 }
@@ -1802,7 +1804,7 @@ public final class Main {
                     for (int i = 0; i < filterIndexes.size(); i++) {
                         int index = filterIndexes.get(i)[0];
                         boolean current = index < record.length
-                            && compare(record[index].trim(), operators.get(i), values.get(i));
+                            && matches(record[index].trim(), operators.get(i), values.get(i));
                         if ("and".equals(logic)) matches &= current;
                         else matches |= current;
                         if (("and".equals(logic) && !matches) || ("or".equals(logic) && matches)) break;
@@ -2287,36 +2289,6 @@ public final class Main {
         }
     }
 
-    private static boolean compare(String x, String op, String y) {
-        String normalized = switch (op.trim().toLowerCase(Locale.ROOT)) {
-            case "=", "==" -> "eq";
-            case "!=", "<>" -> "ne";
-            case ">" -> "gt";
-            case ">=" -> "gte";
-            case "<" -> "lt";
-            case "<=" -> "lte";
-            default -> op.trim().toLowerCase(Locale.ROOT);
-        };
-        try {
-            double a = Double.parseDouble(x), b = Double.parseDouble(y);
-            return switch (normalized) {
-                case "eq" -> a == b;
-                case "ne" -> a != b;
-                case "gt" -> a > b;
-                case "gte" -> a >= b;
-                case "lt" -> a < b;
-                case "lte" -> a <= b;
-                default -> false;
-            };
-        } catch (NumberFormatException e) {
-            return switch (normalized) {
-                case "eq" -> x.equals(y);
-                case "ne" -> !x.equals(y);
-                case "contains" -> x.contains(y);
-                default -> false;
-            };
-        }
-    }
 
     private static ObjectNode addColumnDataset(JsonNode a) throws IOException {
         Path input = readableDatasetFile(requiredText(a, "file"));

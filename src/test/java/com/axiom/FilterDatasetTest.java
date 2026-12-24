@@ -114,12 +114,10 @@ class FilterDatasetTest {
     }
 
     @Test
-    void supportsSymbolicLessThanAndNotEqual() throws Exception {
-        Method compare = Main.class.getDeclaredMethod("compare", String.class, String.class, String.class);
-        compare.setAccessible(true);
-        assertTrue((boolean) compare.invoke(null, "3", "<", "4"));
-        assertTrue((boolean) compare.invoke(null, "3", "!=", "4"));
-        assertFalse((boolean) compare.invoke(null, "4", "<", "3"));
+    void supportsSymbolicLessThanAndNotEqual() {
+        assertTrue(CsvFilterSupport.matches("3", "<", "4"));
+        assertTrue(CsvFilterSupport.matches("3", "!=", "4"));
+        assertFalse(CsvFilterSupport.matches("4", "<", "3"));
     }
 
     @Test
