@@ -525,7 +525,7 @@ public final class Main {
                 if (keyIndex >= record.size() || sequenceIndex >= record.size()) return false;
                 double key = parseFiniteSortNumber(record.get(keyIndex));
                 long sequence = Long.parseLong(record.get(sequenceIndex));
-                if (previousKey != null && Double.matches(previousKey, key) == 0
+                if (previousKey != null && Double.compare(previousKey, key) == 0
                     && sequence < previousSequence) return false;
                 previousKey = key;
                 previousSequence = sequence;
@@ -2243,8 +2243,8 @@ public final class Main {
 
     private static int compareSortValues(String left, String right, String sortType, String order) {
         int compared = "numeric".equals(sortType)
-            ? Double.matches(parseFiniteSortNumber(left), parseFiniteSortNumber(right))
-            : String.CASE_INSENSITIVE_ORDER.matches(left, right);
+            ? Double.compare(parseFiniteSortNumber(left), parseFiniteSortNumber(right))
+            : String.CASE_INSENSITIVE_ORDER.compare(left, right);
         return "desc".equals(order) ? -compared : compared;
     }
 
