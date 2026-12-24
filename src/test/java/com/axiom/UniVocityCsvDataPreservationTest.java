@@ -56,6 +56,7 @@ class UniVocityCsvDataPreservationTest {
     }
 
 
+    // Empty numeric cells must not abort a grouped pipeline filter.
     @Test
     void groupedPipelineFilterTreatsEmptyCellsAsEmptyStrings() throws Exception {
         String csv = "department,score\r\nA,\r\n B,20\r\nB,30\r\nL,40\r\n";
