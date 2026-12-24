@@ -37,6 +37,7 @@ class GroupDatasetTest {
             aggregations.addObject().put("operation", "count");
             aggregations.addObject().put("operation", "mean").put("numeric_column", "score");
 
+            args.put("include_profile", true);
             JsonNode result = (JsonNode) group.invoke(null, args);
             assertTrue(result.path("success").asBoolean());
             assertTrue(result.path("profile_ms").path("scan_and_aggregate").isNumber());
