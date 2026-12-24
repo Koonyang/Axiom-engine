@@ -393,31 +393,19 @@ public final class Main {
     }
 
     private static long usedHeap() {
-        Runtime runtime = Runtime.getRuntime();
-        return runtime.totalMemory() - runtime.freeMemory();
+        return HeapMemorySupport.usedHeap();
     }
 
     private static long heapPoolPeakSum() {
-        long peak = 0;
-        for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
-            if (pool.getType() == MemoryType.HEAP && pool.getPeakUsage() != null) {
-                peak += Math.max(0L, pool.getPeakUsage().getUsed());
-            }
-        }
-        return peak;
+        return HeapMemorySupport.heapPoolPeakSum();
     }
 
     static long inMemorySortBudgetBytes() {
-        Runtime runtime = Runtime.getRuntime();
-        return calculateInMemorySortBudgetBytes(runtime.maxMemory(), usedHeap());
+        return HeapMemorySupport.inMemorySortBudgetBytes();
     }
 
     static long calculateInMemorySortBudgetBytes(long maxHeap, long usedHeapBytes) {
-        if (maxHeap <= 0 || usedHeapBytes < 0) return 0;
-        long available = Math.max(0L, maxHeap - Math.min(maxHeap, usedHeapBytes));
-        long reserve = Math.max(32L * 1024 * 1024, maxHeap / 3);
-        long safeAvailable = Math.max(0L, available - reserve);
-        return Math.min(maxHeap / 4, safeAvailable);
+        return HeapMemorySupport.calculateInMemorySortBudgetBytes(maxHeap, usedHeapBytes);
     }
 
     private static void addMeasurement(ArrayNode measurements, String name, long started,
