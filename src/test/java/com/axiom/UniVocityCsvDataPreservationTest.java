@@ -24,7 +24,7 @@ class UniVocityCsvDataPreservationTest {
     @Test
     void groupAndPipelinePreserveCommentLikeWhitespaceBlankNumericAndLongCells() throws Exception {
         String longKey = "L".repeat(5000);
-        String csv = "department,score\r\n"
+        String csv = "department,score\r\nA,\r\n B,20\r\nB,30\r\nL,40\r\n";
             + "#1팀,10\r\n"
             + "A,\r\n"
             + " B,20\r\n"
