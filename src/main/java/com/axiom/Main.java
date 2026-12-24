@@ -525,7 +525,7 @@ public final class Main {
                 if (keyIndex >= record.size() || sequenceIndex >= record.size()) return false;
                 double key = parseFiniteSortNumber(record.get(keyIndex));
                 long sequence = Long.parseLong(record.get(sequenceIndex));
-                if (previousKey != null && Double.compare(previousKey, key) == 0
+                if (previousKey != null && Double.matches(previousKey, key) == 0
                     && sequence < previousSequence) return false;
                 previousKey = key;
                 previousSequence = sequence;
@@ -1419,7 +1419,7 @@ public final class Main {
                 boolean matches = "and".equals(logic);
                 for (int i = 0; i < conditions.size(); i++) {
                     boolean current = indexes[i] < record.size()
-                        && compare(record.get(indexes[i]).trim(), operators[i], values[i]);
+                        && matches(record.get(indexes[i]).trim(), operators[i], values[i]);
                     if ("and".equals(logic)) matches &= current;
                     else matches |= current;
                     if (("and".equals(logic) && !matches) || ("or".equals(logic) && matches)) break;
@@ -1579,7 +1579,7 @@ public final class Main {
                 checkCancellation();
                 boolean match = "and".equals(logic);
                 for (int i = 0; i < indexes.length; i++) {
-                    boolean current = compare(row[indexes[i]].trim(), operators[i], values[i]);
+                    boolean current = matches(row[indexes[i]].trim(), operators[i], values[i]);
                     if ("and".equals(logic)) match &= current; else match |= current;
                     if (("and".equals(logic) && !match) || ("or".equals(logic) && match)) break;
                 }
@@ -1804,7 +1804,7 @@ public final class Main {
                     for (int i = 0; i < filterIndexes.size(); i++) {
                         int index = filterIndexes.get(i)[0];
                         boolean current = index < record.length
-                            && compare(record[index].trim(), operators.get(i), values.get(i));
+                            && matches(record[index].trim(), operators.get(i), values.get(i));
                         if ("and".equals(logic)) matches &= current;
                         else matches |= current;
                         if (("and".equals(logic) && !matches) || ("or".equals(logic) && matches)) break;
@@ -2243,8 +2243,8 @@ public final class Main {
 
     private static int compareSortValues(String left, String right, String sortType, String order) {
         int compared = "numeric".equals(sortType)
-            ? Double.compare(parseFiniteSortNumber(left), parseFiniteSortNumber(right))
-            : String.CASE_INSENSITIVE_ORDER.compare(left, right);
+            ? Double.matches(parseFiniteSortNumber(left), parseFiniteSortNumber(right))
+            : String.CASE_INSENSITIVE_ORDER.matches(left, right);
         return "desc".equals(order) ? -compared : compared;
     }
 
