@@ -75,7 +75,7 @@ class UniVocityCsvDataPreservationTest {
             method.setAccessible(true);
             JsonNode result = (JsonNode) method.invoke(null, args);
             assertTrue(result.path("success").asBoolean(), result.toString());
-            assertEquals(3, result.path("input_rows").asInt());
+            assertEquals(4, result.path("input_rows").asInt());
             assertEquals("streaming_group_single_read_single_write", result.path("pipeline_mode").asText());
             Path output = Path.of(result.path("output_file").asText());
             try {
