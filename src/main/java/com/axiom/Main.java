@@ -2176,127 +2176,34 @@ public final class Main {
 
     
 
-    private static synchronized ObjectNode submit(JsonNode a) {
-        cleanupExpiredTasks();
-        if (TASKS.size() >= MAX_TRACKED_TASKS) {
-            throw new IllegalStateException("작업 기록이 가득 찼습니다. 완료된 작업을 정리한 뒤 다시 시도하세요.");
-        }
-        String id = UUID.randomUUID().toString();
-        Future<JsonNode> f;
-        try {
-            String toolName = a.path("tool_name").asText("calculate");
-            JsonNode arguments = a.has("arguments") ? a.path("arguments").deepCopy() : a.deepCopy();
-            if (!Set.of("calculate", "matrix_operation", "analyze_dataset", "group_dataset",
-                    "read_dataset_chunk", "sort_dataset", "filter_dataset", "transform_file", "add_column_dataset").contains(toolName)) {
-                throw new IllegalArgumentException("비동기 실행을 지원하지 않는 도구입니다: " + toolName);
-            }
-            f = JOBS.submit(() -> {
-                try { return runAsyncTool(toolName, arguments); }
-                finally { TASK_COMPLETED_AT.put(id, System.currentTimeMillis()); }
-            });
-        } catch (RejectedExecutionException e) {
-            throw new IllegalStateException("작업 대기열이 가득 찼습니다. 잠시 후 다시 시도하세요.");
-        }
-        TASKS.put(id, f);
-        ObjectNode r = JSON.createObjectNode();
-        r.put("success", true);
-        r.put("task_id", id);
-        return r;
-    }
-
-
-    private static JsonNode runAsyncTool(String name, JsonNode arguments) throws Exception {
-        JsonNode result = switch (name) {
-            case "calculate" -> calculate(arguments);
-            case "matrix_operation" -> matrix(arguments);
-            case "analyze_dataset" -> analyze(arguments);
-            case "group_dataset" -> groupDataset(arguments);
-            case "read_dataset_chunk" -> readDatasetChunk(arguments);
-            case "sort_dataset" -> sortDataset(arguments);
-            case "filter_dataset" -> filter(arguments);
-            case "transform_file" -> transform(arguments);
-            case "add_column_dataset" -> addColumnDataset(arguments);
-            default -> throw new IllegalArgumentException("지원하지 않는 비동기 도구입니다: " + name);
-        };
-        if (Set.of("analyze_dataset", "group_dataset", "sort_dataset", "filter_dataset",
-                "transform_file", "add_column_dataset").contains(name)) {
-            R2StorageSync.persistToolResult(name, result, INPUT, OUTPUT);
-        }
-        return result;
+    private static ObjectNode submit(JsonNode a) {
+        return TaskExecutionSupport.submit(a, JSON, JOBS, TASKS, TASK_COMPLETED_AT,
+                MAX_TRACKED_TASKS, TASK_RESULT_TTL_MS, Main::runAsyncTool);
     }
 
     private static ObjectNode taskStatus(JsonNode a) {
-        Future<JsonNode> f = task(a);
-        ObjectNode r = JSON.createObjectNode();
-        r.put("task_id", requiredText(a, "task_id"));
-        r.put("status", f.isCancelled() ? "cancelled" : f.isDone() ? "completed" : "running");
-        return r;
+        return TaskExecutionSupport.taskStatus(a, JSON, TASKS, TASK_COMPLETED_AT, TASK_RESULT_TTL_MS);
     }
 
     private static ObjectNode taskResult(JsonNode a) throws Exception {
-        Future<JsonNode> f = task(a);
-        if (!f.isDone()) throw new IllegalStateException("작업이 아직 완료되지 않았습니다.");
-        if (f.isCancelled()) throw new IllegalStateException("작업이 취소되었습니다.");
-        ObjectNode r = JSON.createObjectNode();
-        r.set("result", f.get());
-        return r;
+        return TaskExecutionSupport.taskResult(a, JSON, TASKS, TASK_COMPLETED_AT, TASK_RESULT_TTL_MS);
     }
 
     private static ObjectNode acknowledge(JsonNode a) {
-        String id = requiredText(a, "task_id");
-        Future<JsonNode> f = task(a);
-        if (!f.isDone()) throw new IllegalStateException("실행 중인 작업은 확인 처리할 수 없습니다.");
-        TASKS.remove(id, f);
-        TASK_COMPLETED_AT.remove(id);
-        ObjectNode r = JSON.createObjectNode();
-        r.put("acknowledged", true);
-        r.put("task_id", id);
-        return r;
+        return TaskExecutionSupport.acknowledge(a, JSON, TASKS, TASK_COMPLETED_AT, TASK_RESULT_TTL_MS);
     }
 
     private static void cleanupExpiredTasks() {
-        long now = System.currentTimeMillis();
-        for (Map.Entry<String, Future<JsonNode>> entry : TASKS.entrySet()) {
-            String id = entry.getKey();
-            Future<JsonNode> future = entry.getValue();
-            if (future.isDone()) {
-                long completedAt = TASK_COMPLETED_AT.computeIfAbsent(id, ignored -> now);
-                if (now - completedAt >= TASK_RESULT_TTL_MS) {
-                    TASKS.remove(id, future);
-                    TASK_COMPLETED_AT.remove(id);
-                }
-            }
-        }
+        TaskExecutionSupport.cleanupExpiredTasks(TASKS, TASK_COMPLETED_AT, TASK_RESULT_TTL_MS);
     }
 
     private static ObjectNode cancel(JsonNode a) {
-        Future<JsonNode> f = task(a);
-        boolean cancelled = f.cancel(true);
-        ObjectNode r = JSON.createObjectNode();
-        r.put("cancelled", cancelled);
-        if (cancelled) {
-            // Future.cancel(true) accepts the request and interrupts a running worker;
-            // the worker may still need time to unwind and release resources.
-            r.put("status", "cancellation_requested");
-        } else if (f.isCancelled()) {
-            r.put("status", "already_cancelled");
-        } else if (f.isDone()) {
-            r.put("status", "already_completed");
-        } else {
-            r.put("status", "not_cancelled");
-        }
-        return r;
+        return TaskExecutionSupport.cancel(a, JSON, TASKS, TASK_COMPLETED_AT, TASK_RESULT_TTL_MS);
     }
 
     private static Future<JsonNode> task(JsonNode a) {
-        cleanupExpiredTasks();
-        String id = requiredText(a, "task_id");
-        Future<JsonNode> f = TASKS.get(id);
-        if (f == null) throw new IllegalArgumentException("작업을 찾을 수 없습니다.");
-        return f;
+        return TaskExecutionSupport.task(a, TASKS, TASK_COMPLETED_AT, TASK_RESULT_TTL_MS);
     }
-
-
 
     private static Path readableDatasetFile(String name) {
         return DatasetPathSupport.readableDatasetFile(name, INPUT, OUTPUT);
