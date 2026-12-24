@@ -55,6 +55,46 @@ class UniVocityCsvDataPreservationTest {
         }
     }
 
+
+    // Empty numeric cells must not abort a grouped pipeline filter.
+    @Test
+    void groupedPipelineFilterTreatsEmptyCellsAsEmptyStrings() throws Exception {
+        String csv = "department,score\r\nA,\r\n B,20\r\nB,30\r\nL,40\r\n";
+        Files.createDirectories(Path.of("data/input"));
+        Files.createDirectories(Path.of("data/output"));
+        String name = "univocity-empty-filter-" + UUID.randomUUID() + ".csv";
+        Path input = Path.of("data/input").resolve(name);
+        Files.writeString(input, csv, StandardCharsets.UTF_8);
+        try {
+            ObjectNode args = JSON.createObjectNode().put("file", name);
+            ObjectNode group = args.putObject("group").put("group_column", "department");
+            var aggregations = group.putArray("aggregations");
+            aggregations.addObject().put("operation", "count");
+            aggregations.addObject().put("operation", "mean").put("numeric_column", "score");
+            var filters = args.putArray("filters");
+            filters.addObject().put("column", "score").put("operator", "gte").put("value", "15");
+            var method = Main.class.getDeclaredMethod("pipelineDataset", JsonNode.class);
+            method.setAccessible(true);
+            JsonNode result = (JsonNode) method.invoke(null, args);
+            assertTrue(result.path("success").asBoolean(), result.toString());
+            assertEquals(4, result.path("input_rows").asInt());
+            assertEquals("streaming_group_single_read_single_write", result.path("pipeline_mode").asText());
+            Path output = Path.of(result.path("output_file").asText());
+            try {
+                Map<String, String> counts = new LinkedHashMap<>();
+                try (Reader reader = Files.newBufferedReader(output, StandardCharsets.UTF_8);
+                     CSVParser parser = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get().parse(reader)) {
+                    for (CSVRecord record : parser) counts.put(record.get(0), record.get(1));
+                }
+                assertEquals(Map.of(" B", "1", "B", "1", "L", "1"), counts);
+            } finally {
+                Files.deleteIfExists(output);
+            }
+        } finally {
+            Files.deleteIfExists(input);
+        }
+    }
+
     private static Path invokeGroup(String name) throws Exception {
         ObjectNode args = JSON.createObjectNode()
             .put("file", name)

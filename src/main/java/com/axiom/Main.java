@@ -2761,7 +2761,15 @@ public final class Main {
 
         List<String> headers() { return headers; }
         long readNanos() { return profiledReader == null ? 0L : profiledReader.readNanos(); }
-        String[] nextRecord() { return parser.parseNext(); }
+        String[] nextRecord() {
+            String[] record = parser.parseNext();
+            if (record != null) {
+                for (int i = 0; i < record.length; i++) {
+                    if (record[i] == null) record[i] = "";
+                }
+            }
+            return record;
+        }
 
         @Override
         public void close() throws IOException {
