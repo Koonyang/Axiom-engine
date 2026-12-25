@@ -828,98 +828,11 @@ public final class Main {
     }
 
     private static ObjectNode filter(JsonNode a) throws IOException {
-        Path in = readableDatasetFile(requiredText(a, "file"));
-        requireCsvSize(in);
-        List<JsonNode> conditions = new ArrayList<>();
-        JsonNode supplied = a.path("conditions");
-        if (supplied.isArray() && !supplied.isEmpty()) {
-            if (supplied.size() > 20) throw new IllegalArgumentException("필터 조건은 최대 20개까지 지정할 수 있습니다.");
-            supplied.forEach(conditions::add);
-        } else {
-            conditions.add(a);
-        }
-        String logic = a.path("condition_logic").asText("and").toLowerCase(Locale.ROOT);
-        if (!Set.of("and", "or").contains(logic))
-            throw new IllegalArgumentException("condition_logic은 and 또는 or이어야 합니다.");
-        int previewLimit = a.has("preview_limit") ? a.path("preview_limit").asInt(-1) : 20;
-        if (previewLimit < 0 || previewLimit > 20)
-            throw new IllegalArgumentException("preview_limit은 0~20이어야 합니다.");
-        boolean includePreview = a.path("include_preview").asBoolean(true) && previewLimit > 0;
-        String responseFormat = a.path("response_format").asText("json").toLowerCase(Locale.ROOT);
-        if (!Set.of("json", "csv").contains(responseFormat))
-            throw new IllegalArgumentException("response_format은 json 또는 csv여야 합니다.");
-
-        Path out = outputFile("filtered-" + UUID.randomUUID() + ".csv");
-        CSVFormat inputFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
-        ArrayNode preview = JSON.createArrayNode();
-        try (Reader reader = Files.newBufferedReader(in, StandardCharsets.UTF_8);
-             CSVParser parser = inputFormat.parse(reader);
-             Writer writer = Files.newBufferedWriter(out, StandardCharsets.UTF_8);
-             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-            List<String> headers = parser.getHeaderNames();
-            validateCsvHeaders(headers);
-            int[] indexes = new int[conditions.size()];
-            String[] operators = new String[conditions.size()];
-            String[] values = new String[conditions.size()];
-            for (int i = 0; i < conditions.size(); i++) {
-                JsonNode condition = conditions.get(i);
-                String column = requiredText(condition, "column");
-                indexes[i] = headers.indexOf(column);
-                if (indexes[i] < 0) throw new IllegalArgumentException("열을 찾을 수 없습니다: " + column);
-                operators[i] = requiredText(condition, "operator");
-                values[i] = requiredText(condition, "value");
-            }
-            printer.printRecord(headers);
-            long kept = 0;
-            for (CSVRecord record : parser) {
-                checkCancellation();
-                boolean matches = "and".equals(logic);
-                for (int i = 0; i < conditions.size(); i++) {
-                    boolean current = indexes[i] < record.size()
-                        && matches(record.get(indexes[i]).trim(), operators[i], values[i]);
-                    if ("and".equals(logic)) matches &= current;
-                    else matches |= current;
-                    if (("and".equals(logic) && !matches) || ("or".equals(logic) && matches)) break;
-                }
-                if (matches) {
-                    printer.printRecord(record);
-                    if (includePreview && preview.size() < previewLimit) {
-                        ObjectNode item = preview.addObject();
-                        for (int i = 0; i < headers.size(); i++)
-                            item.put(headers.get(i), i < record.size() ? record.get(i) : "");
-                    }
-                    kept++;
-                }
-            }
-            printer.flush();
-            ObjectNode r = JSON.createObjectNode();
-            r.put("success", true);
-            r.put("output_file", ROOT.relativize(out).toString());
-            r.put("rows_kept", kept);
-            r.put("output_rows", kept);
-            r.set("output_columns", JSON.valueToTree(headers));
-            r.put("condition_count", conditions.size());
-            r.put("condition_logic", logic);
-            r.put("preview_included", includePreview);
-            if (includePreview) {
-                r.put("preview_limit", previewLimit);
-                r.set("preview", preview);
-            }
-            if ("csv".equals(responseFormat)) {
-                StringWriter csv = new StringWriter();
-                try (CSVPrinter summary = new CSVPrinter(csv, CSVFormat.DEFAULT)) {
-                    summary.printRecord("success", "output_file", "rows_kept", "condition_count", "condition_logic");
-                    summary.printRecord("true", ROOT.relativize(out).toString(), kept, conditions.size(), logic);
-                }
-                r.put("__mcp_text", csv.toString());
-            }
-            return r;
-        } catch (IOException | RuntimeException e) {
-            Files.deleteIfExists(out);
-            throw e;
-        }
+        Path input = readableDatasetFile(requiredText(a, "file"));
+        requireCsvSize(input);
+        return FilterDatasetSupport.filter(a, input, ROOT, JSON, Main::outputFile,
+            Main::checkCancellation, Main::validateCsvHeaders);
     }
-
 
     private static final int SORT_CHUNK_ROWS = 5000;
     private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES_DEFAULT = 8L * 1024 * 1024;
