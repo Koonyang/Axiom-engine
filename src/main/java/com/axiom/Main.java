@@ -776,15 +776,12 @@ public final class Main {
             Main::checkCancellation, Main::validateCsvHeaders);
     }
 
-    private static final int SORT_CHUNK_ROWS = 5000;
-    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES_DEFAULT = 8L * 1024 * 1024;
-    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES_MAX = 32L * 1024 * 1024;
+    private static final int SORT_CHUNK_ROWS = SortConfigurationSupport.CHUNK_ROWS;
+    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES_DEFAULT = SortConfigurationSupport.DEFAULT_MEMORY_BUDGET_BYTES;
+    private static final long SORT_CHUNK_MEMORY_BUDGET_BYTES_MAX = SortConfigurationSupport.MAX_MEMORY_BUDGET_BYTES;
 
     private static long sortChunkMemoryBudgetBytes(JsonNode args) {
-        long requested = args.path("sort_chunk_memory_budget_bytes").asLong(SORT_CHUNK_MEMORY_BUDGET_BYTES_DEFAULT);
-        if (requested < 1024L * 1024 || requested > SORT_CHUNK_MEMORY_BUDGET_BYTES_MAX)
-            throw new IllegalArgumentException("sort_chunk_memory_budget_bytes는 1MiB~32MiB 범위여야 합니다.");
-        return requested;
+        return SortConfigurationSupport.memoryBudgetBytes(args);
     }
 
 
