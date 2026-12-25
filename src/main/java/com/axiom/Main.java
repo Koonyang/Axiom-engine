@@ -527,68 +527,16 @@ public final class Main {
     }
 
     private static ObjectNode calculate(JsonNode a) {
-        String op = requiredText(a, "operation");
-        double x = requiredDouble(a, "a"), y = requiredDouble(a, "b");
-        double v = switch (op) {
-            case "add" -> x + y;
-            case "subtract" -> x - y;
-            case "multiply" -> x * y;
-            case "divide" -> { if (y == 0) throw new IllegalArgumentException("0으로 나눌 수 없습니다."); yield x / y; }
-            case "power" -> Math.pow(x, y);
-            case "modulo" -> x % y;
-            default -> throw new IllegalArgumentException("지원하지 않는 연산: " + op);
-        };
-        if (!Double.isFinite(v)) throw new IllegalArgumentException("결과가 유한한 숫자가 아닙니다.");
-        ObjectNode r = JSON.createObjectNode();
-        r.put("success", true);
-        r.put("result", v);
-        return r;
+        return ComputationSupport.calculate(requiredText(a, "operation"),
+            requiredDouble(a, "a"), requiredDouble(a, "b"), JSON);
     }
 
     private static ObjectNode matrix(JsonNode a) {
-        double[][] x = readMatrix(a.path("matrix_a")), y = readMatrix(a.path("matrix_b"));
-        if (x.length == 0 || y.length == 0 || x[0].length != y.length)
-            throw new IllegalArgumentException("행렬 크기가 맞지 않습니다.");
-        int m = x.length, n = y[0].length, k = y.length;
-        for (double[] row : x) if (row.length != k) throw new IllegalArgumentException("첫 번째 행렬이 불규칙합니다.");
-        for (double[] row : y) if (row.length != n) throw new IllegalArgumentException("두 번째 행렬이 불규칙합니다.");
-        ArrayNode rows = JSON.createArrayNode();
-        for (int i = 0; i < m; i++) {
-            checkCancellation();
-            ArrayNode row = rows.addArray();
-            for (int j = 0; j < n; j++) {
-                double s = 0;
-                for (int q = 0; q < k; q++) {
-                    if ((q & 1023) == 0) checkCancellation();
-                    s += x[i][q] * y[q][j];
-                }
-                if (!Double.isFinite(s)) throw new IllegalArgumentException("행렬 계산 결과가 유효한 숫자 범위를 벗어났습니다.");
-                row.add(s);
-            }
-        }
-        ObjectNode r = JSON.createObjectNode();
-        r.put("success", true);
-        r.set("result", rows);
-        return r;
+        return ComputationSupport.multiply(a.path("matrix_a"), a.path("matrix_b"), JSON, Main::checkCancellation);
     }
 
     private static double[][] readMatrix(JsonNode n) {
-        if (!n.isArray() || n.isEmpty() || n.size() > 128)
-            throw new IllegalArgumentException("행렬은 1~128개 행으로 제한됩니다.");
-        double[][] m = new double[n.size()][];
-        for (int i = 0; i < n.size(); i++) {
-            JsonNode row = n.get(i);
-            if (!row.isArray()) throw new IllegalArgumentException("행은 배열이어야 합니다.");
-            if (row.isEmpty() || row.size() > 128 || (long) n.size() * row.size() > 16_384)
-                throw new IllegalArgumentException("행렬은 최대 128x128 크기로 제한됩니다.");
-            m[i] = new double[row.size()];
-            for (int j = 0; j < row.size(); j++) {
-                if (!row.get(j).isNumber() || !Double.isFinite(row.get(j).asDouble()))
-                    throw new IllegalArgumentException("행렬 원소는 유한한 숫자여야 합니다.");
-                m[i][j] = row.get(j).asDouble();
-            }
-        }
-        return m;
+        return ComputationSupport.readMatrix(n);
     }
 
     private static ObjectNode importDatasetFromUrl(JsonNode a) throws IOException {
