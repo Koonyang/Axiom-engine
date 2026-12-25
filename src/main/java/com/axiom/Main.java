@@ -548,20 +548,11 @@ public final class Main {
     }
 
     private static ObjectNode deleteDataset(JsonNode a) throws IOException {
-        Path file = inputFile(requiredText(a, "file"));
-        Files.delete(file);
-        return JSON.createObjectNode().put("success", true).put("deleted", file.getFileName().toString());
+        return DatasetDeleteSupport.deleteInput(a, Main::inputFile, JSON);
     }
 
     private static ObjectNode deleteOutputDataset(JsonNode a) throws IOException {
-        String requested = requiredText(a, "file");
-        if (!requested.startsWith("data/output/")) {
-            throw new IllegalArgumentException("출력 파일은 data/output/ 경로로 지정해야 합니다.");
-        }
-        Path file = readableDatasetFile(requested);
-        Files.delete(file);
-        return JSON.createObjectNode().put("success", true)
-            .put("deleted", "data/output/" + file.getFileName());
+        return DatasetDeleteSupport.deleteOutput(a, Main::readableDatasetFile, JSON);
     }
 
     private static boolean mayBeNumeric(String value) {
