@@ -571,62 +571,10 @@ public final class Main {
     }
 
     private static ObjectNode analyze(JsonNode a) throws IOException {
-        Path f = readableDatasetFile(requiredText(a, "file"));
-        requireCsvSize(f);
-        CSVFormat format = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
-        try (Reader reader = Files.newBufferedReader(f, StandardCharsets.UTF_8);
-             CSVParser parser = format.parse(reader)) {
-            List<String> cols = parser.getHeaderNames();
-            validateCsvHeaders(cols);
-            double[] sum = new double[cols.size()], min = new double[cols.size()], max = new double[cols.size()];
-            long[] count = new long[cols.size()];
-            Arrays.fill(min, Double.POSITIVE_INFINITY);
-            Arrays.fill(max, Double.NEGATIVE_INFINITY);
-            long rows = 0;
-            for (CSVRecord record : parser) {
-                checkCancellation();
-                rows++;
-                for (int i = 0; i < Math.min(record.size(), cols.size()); i++) {
-                    String raw = record.get(i).trim();
-                    if (!mayBeNumeric(raw)) continue;
-                    try {
-                        double v = Double.parseDouble(raw);
-                        if (!Double.isFinite(v)) continue;
-                        sum[i] += v;
-                        min[i] = Math.min(min[i], v);
-                        max[i] = Math.max(max[i], v);
-                        count[i]++;
-                    } catch (NumberFormatException ignored) { }
-                }
-            }
-            ArrayNode stats = JSON.createArrayNode();
-            Path output = outputFile("analysis-" + UUID.randomUUID() + ".csv");
-            try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                 CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
-                printer.printRecord("column", "count", "mean", "min", "max");
-                for (int i = 0; i < cols.size(); i++) if (count[i] > 0) {
-                    ObjectNode stat = stats.addObject();
-                    stat.put("column", cols.get(i));
-                    stat.put("count", count[i]);
-                    stat.put("mean", sum[i] / count[i]);
-                    stat.put("min", min[i]);
-                    stat.put("max", max[i]);
-                    printer.printRecord(cols.get(i), count[i], sum[i] / count[i], min[i], max[i]);
-                }
-            } catch (IOException | RuntimeException e) {
-                Files.deleteIfExists(output);
-                throw e;
-            }
-            ObjectNode r = JSON.createObjectNode();
-            r.put("success", true);
-            r.put("rows", rows);
-            r.set("numeric_columns", stats);
-            r.put("output_file", ROOT.relativize(output).toString());
-            r.put("output_rows", stats.size());
-            r.set("output_columns", JSON.valueToTree(List.of("column", "count", "mean", "min", "max")));
-            return r;
-        }
+        Path input = readableDatasetFile(requiredText(a, "file"));
+        requireCsvSize(input);
+        return AnalyzeDatasetSupport.analyze(input, ROOT, JSON, Main::outputFile,
+            Main::checkCancellation, Main::validateCsvHeaders);
     }
 
     private static ObjectNode groupDataset(JsonNode a) throws IOException {
