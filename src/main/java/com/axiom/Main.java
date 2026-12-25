@@ -824,70 +824,9 @@ public final class Main {
     private static ObjectNode readDatasetChunk(JsonNode a) throws IOException {
         Path file = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(file);
-        JsonNode offsetNode = a.get("offset");
-        JsonNode limitNode = a.get("limit");
-        if (offsetNode == null || !offsetNode.isIntegralNumber() || !offsetNode.canConvertToLong() || offsetNode.asLong() < 0) {
-            throw new IllegalArgumentException("offset은 0 이상의 정수여야 합니다.");
-        }
-        if (limitNode == null || !limitNode.isIntegralNumber() || !limitNode.canConvertToInt()
-                || limitNode.asInt() < 1 || limitNode.asInt() > 500) {
-            throw new IllegalArgumentException("limit은 1~500 사이의 정수여야 합니다.");
-        }
-        long offset = offsetNode.asLong();
-        int limit = limitNode.asInt();
-
-        CSVFormat headerFormat = CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).get();
-        List<String> headers;
-        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
-             CSVParser parser = headerFormat.parse(reader)) {
-            headers = parser.getHeaderNames();
-            validateCsvHeaders(headers);
-        }
-
-        CsvPageIndexSupport.CsvPageIndexLookup indexLookup = CsvPageIndexSupport.getCsvPageIndex(file, Main::checkCancellation);
-        CsvPageIndexSupport.CsvPageIndex index = indexLookup.index();
-        long pageReadStarted = System.nanoTime();
-        ArrayNode rows = JSON.createArrayNode();
-        long returned = 0;
-        if (offset < index.rowCount()) {
-            long checkpointRow = (offset / CsvPageIndexSupport.PAGE_INDEX_STRIDE) * CsvPageIndexSupport.PAGE_INDEX_STRIDE;
-            int checkpointIndex = Math.toIntExact(offset / CsvPageIndexSupport.PAGE_INDEX_STRIDE);
-            long byteOffset = index.checkpoints().get(checkpointIndex);
-            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ)) {
-                channel.position(byteOffset);
-                Reader reader = new BufferedReader(java.nio.channels.Channels.newReader(
-                    channel, StandardCharsets.UTF_8.newDecoder(), -1));
-                try (CSVParser parser = CSVFormat.DEFAULT.parse(reader)) {
-                    long rowIndex = checkpointRow;
-                    for (CSVRecord record : parser) {
-                        checkCancellation();
-                        if (rowIndex++ < offset) continue;
-                        if (returned >= limit) break;
-                        ArrayNode row = rows.addArray();
-                        for (int i = 0; i < headers.size(); i++)
-                            row.add(i < record.size() ? record.get(i) : "");
-                        returned++;
-                    }
-                }
-            }
-        }
-        ObjectNode result = JSON.createObjectNode();
-        result.put("success", true);
-        result.set("columns", JSON.valueToTree(headers));
-        result.set("rows", rows);
-        result.put("offset", offset);
-        result.put("returned", returned);
-        result.put("next_offset", offset + returned);
-        result.put("has_more", offset + returned < index.rowCount());
-        result.put("total_rows", index.rowCount());
-        result.put("page_index_stride", CsvPageIndexSupport.PAGE_INDEX_STRIDE);
-        result.put("index_cache_hit", indexLookup.cacheHit());
-        result.put("index_build_ms", indexLookup.buildNanos() / 1_000_000.0);
-        result.put("page_read_ms", (System.nanoTime() - pageReadStarted) / 1_000_000.0);
-        return result;
+        return DatasetReadSupport.readChunk(file, a, JSON, Main::checkCancellation, Main::validateCsvHeaders);
     }
 
-    
     private static ObjectNode filter(JsonNode a) throws IOException {
         Path in = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(in);
