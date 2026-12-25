@@ -1494,44 +1494,11 @@ public final class Main {
     }
 
     private static double parseFiniteSortNumber(String raw) {
-        String value = raw == null ? "" : raw.trim();
-        try {
-            double parsed = Double.parseDouble(value);
-            if (!Double.isFinite(parsed)) throw new NumberFormatException();
-            return parsed;
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("숫자 정렬 열에 숫자가 아닌 값이 있습니다: " + value);
-        }
+        return SortValueSupport.parseFiniteNumber(raw);
     }
 
     private static int compareSortValues(String left, String right, String sortType, String order) {
-        int compared = "numeric".equals(sortType)
-            ? Double.compare(parseFiniteSortNumber(left), parseFiniteSortNumber(right))
-            : String.CASE_INSENSITIVE_ORDER.compare(left, right);
-        return "desc".equals(order) ? -compared : compared;
-    }
-
-    private static final class CsvRunSink implements ExternalSortSupport.RowSink {
-        private final CSVPrinter printer;
-
-        CsvRunSink(Path file, List<String> headers, boolean createNew) throws IOException {
-            Writer writer = createNew
-                ? Files.newBufferedWriter(file, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-                : Files.newBufferedWriter(file, StandardCharsets.UTF_8);
-            CSVPrinter created;
-            try {
-                created = new CSVPrinter(writer, CSVFormat.DEFAULT);
-                created.printRecord(headers);
-            } catch (IOException | RuntimeException e) {
-                try { writer.close(); } catch (IOException ignored) { }
-                throw e;
-            }
-            this.printer = created;
-        }
-
-        @Override public void write(String[] row) throws IOException { printer.printRecord((Object[]) row); }
-
-        @Override public void close() throws IOException { printer.close(); }
+        return SortValueSupport.compare(left, right, sortType, order);
     }
 
     private static void requireCsvSize(Path file) throws IOException {
