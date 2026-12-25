@@ -540,75 +540,7 @@ public final class Main {
     }
 
     private static ObjectNode importDatasetFromUrl(JsonNode a) throws IOException {
-        String name = requiredText(a, "file");
-        String rawUrl = requiredText(a, "url");
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".csv") || name.contains("/") || name.contains("\\")
-                || name.equals(".") || name.equals("..")) {
-            throw new IllegalArgumentException("파일명은 경로 없는 .csv 파일명이어야 합니다.");
-        }
-        java.net.URI uri;
-        try {
-            uri = java.net.URI.create(rawUrl);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("유효하지 않은 URL입니다.", e);
-        }
-        if (!"https".equalsIgnoreCase(uri.getScheme())
-                || !"raw.githubusercontent.com".equalsIgnoreCase(uri.getHost())
-                || uri.getUserInfo() != null || uri.getPort() != -1
-                || uri.getQuery() != null || uri.getFragment() != null) {
-            throw new IllegalArgumentException("보안을 위해 https://raw.githubusercontent.com/ 의 공개 파일 URL만 허용합니다.");
-        }
-
-        java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
-            .connectTimeout(java.time.Duration.ofSeconds(10))
-            .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
-            .build();
-        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(uri)
-            .timeout(java.time.Duration.ofSeconds(60))
-            .header("Accept", "text/csv, text/plain, application/octet-stream")
-            .GET().build();
-        java.net.http.HttpResponse<java.io.InputStream> response;
-        try {
-            response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofInputStream());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("GitHub 파일 다운로드가 중단되었습니다.");
-        }
-        try (InputStream body = response.body()) {
-            if (response.statusCode() != 200) {
-                throw new IOException("GitHub Raw 다운로드 실패: HTTP " + response.statusCode()
-                    + " (리디렉션은 허용되지 않습니다.)");
-            }
-            long declared = response.headers().firstValueAsLong("Content-Length").orElse(-1L);
-            if (declared > MAX_CSV_BYTES) {
-                throw new IllegalArgumentException("CSV 파일은 25 MiB 이하여야 합니다.");
-            }
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream(
-                declared > 0 ? (int) Math.min(declared, MAX_CSV_BYTES) : 8192);
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = body.read(buffer)) != -1) {
-                if (bytes.size() + count > MAX_CSV_BYTES) {
-                    throw new IllegalArgumentException("CSV 파일은 25 MiB 이하여야 합니다.");
-                }
-                bytes.write(buffer, 0, count);
-            }
-            if (bytes.size() == 0) throw new IllegalArgumentException("다운로드한 파일이 비어 있습니다.");
-            String content;
-            try {
-                content = StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                    .decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString();
-            } catch (java.nio.charset.CharacterCodingException e) {
-                throw new IllegalArgumentException("CSV는 UTF-8 인코딩이어야 합니다.", e);
-            }
-            ObjectNode uploadArgs = JSON.createObjectNode().put("file", name).put("content", content);
-            ObjectNode result = uploadDataset(uploadArgs);
-            result.put("source_url", uri.toString());
-            result.put("source", "github_raw");
-            return result;
-        }
+        return GitHubRawImportSupport.importDataset(a, JSON, MAX_CSV_BYTES, Main::uploadDataset);
     }
 
     private static ObjectNode uploadDataset(JsonNode a) throws IOException {
