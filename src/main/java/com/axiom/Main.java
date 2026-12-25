@@ -1948,7 +1948,7 @@ public final class Main {
         Path in = readableDatasetFile(requiredText(a, "file"));
         requireCsvSize(in);
         String name = requiredText(a, "output");
-        if (name.contains("/") || name.contains("\\\\") || name.contains(".."))
+        if (name.contains("/") || name.contains("\\") || name.contains(".."))
             throw new IllegalArgumentException("출력 파일명만 지정할 수 있습니다.");
         Path out = outputFile(name);
         if (in.toAbsolutePath().normalize().equals(out.toAbsolutePath().normalize())
