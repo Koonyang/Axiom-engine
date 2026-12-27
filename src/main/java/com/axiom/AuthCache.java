@@ -11,9 +11,10 @@ import java.util.function.LongSupplier;
  * Only successful checks are cached. Usage is counted here and drained by the owner in batches.
  */
 final class AuthCache {
-    interface Verifier { boolean verify() throws Exception; }
+    /** Returns who the key belongs to, or null when it is not valid. */
+    interface Verifier { Caller verify() throws Exception; }
 
-    private record Entry(String tokenHash, long expiresAt) {}
+    private record Entry(String tokenHash, Caller caller, long expiresAt) {}
 
     private final long ttlMs;
     private final LongSupplier clock;
@@ -30,27 +31,31 @@ final class AuthCache {
     /** Shared by verification and revocation, so a revoked key cannot be cached by a check already in flight. */
     Object lock(String id) { return locks[Math.floorMod(id.hashCode(), locks.length)]; }
 
-    boolean authenticate(String id, String tokenHash, Verifier verifier) throws Exception {
-        if (hit(id, tokenHash)) return true;
+    /** Null when the key is not valid. */
+    Caller authenticate(String id, String tokenHash, Verifier verifier) throws Exception {
+        Caller known = hit(id, tokenHash);
+        if (known != null) return known;
         synchronized (lock(id)) {
-            if (hit(id, tokenHash)) return true;
-            if (!verifier.verify()) return false;
+            known = hit(id, tokenHash);
+            if (known != null) return known;
+            Caller caller = verifier.verify();
+            if (caller == null) return null;
             synchronized (this) {
-                entries.put(id, new Entry(tokenHash, clock.getAsLong() + ttlMs));
+                entries.put(id, new Entry(tokenHash, caller, clock.getAsLong() + ttlMs));
                 usage.merge(id, 1L, Long::sum);
             }
-            return true;
+            return caller;
         }
     }
 
-    private synchronized boolean hit(String id, String tokenHash) {
+    private synchronized Caller hit(String id, String tokenHash) {
         Entry e = entries.get(id);
-        if (e == null) return false;
-        if (clock.getAsLong() >= e.expiresAt()) { entries.remove(id); return false; }
+        if (e == null) return null;
+        if (clock.getAsLong() >= e.expiresAt()) { entries.remove(id); return null; }
         if (!MessageDigest.isEqual(e.tokenHash().getBytes(StandardCharsets.US_ASCII),
-                tokenHash.getBytes(StandardCharsets.US_ASCII))) return false;
+                tokenHash.getBytes(StandardCharsets.US_ASCII))) return null;
         usage.merge(id, 1L, Long::sum);
-        return true;
+        return e.caller();
     }
 
     synchronized void evict(String id) { entries.remove(id); }

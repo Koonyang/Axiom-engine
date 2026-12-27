@@ -120,3 +120,18 @@ Both run synchronously or through `submit_batch`. For these two, `submit_batch` 
 
 - `routine_suggest`: `{events: [{at, tool, app, routine}], failures?: [{app, pkg}], timezone?}` → `{suggestions: [{name, triggers, packageName?, reason}]}`. `at` is epoch milliseconds; `timezone` defaults to `Asia/Seoul`. An app qualifies when it was used in one 3-hour window on 5 or more days, or screen automation ran in it on 3 or more days.
 - `memory_tidy`: `{items: [{id, topic, text}]}` → `{merges: [{text, topic, removeIds, reason}]}`. `text` is an existing sentence, kept verbatim, and its own id is not in `removeIds`. Sentences are merged only when every word of the removed one appears in the kept one.
+
+## Key scopes and the Eve vault
+
+Every request is checked against the key that sent it, not the session it belongs to.
+
+- `eve` keys (issued with "빌레 전용" in `/admin/console`) can call only `vault_*`, `routine_suggest`, `memory_tidy`, `submit_batch` for those two, and the task tools.
+- All other callers (existing keys, the owner token, STDIO) can call everything except `vault_*`.
+- Async tasks are visible only to the kind of caller that created them.
+
+The vault stores client-encrypted backups under `vault/` in object storage. It is never written to local disk or restored at startup, and it fails when object storage is not configured.
+
+- `vault_put {content}`: base64, up to 5 MiB decoded → `{id, sha256, bytes, created_at}`. Keeps the latest 7.
+- `vault_list {}` → `{backups: [{id, bytes, created_at}]}`, newest first.
+- `vault_get {id}` → `{id, sha256, content}`.
+- `vault_delete {id}` or `{all: true}` → `{deleted}`.

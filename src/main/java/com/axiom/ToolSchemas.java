@@ -31,6 +31,10 @@ static ObjectNode toolsList() {
         addTool(tools, "add_column_dataset", "기존 숫자 열에 상수를 더하거나 빼거나 곱하거나 나눠 새 열을 생성", schema("file", "string", "new_column", "string", "source_column", "string", "operation", "string", "value", "number"));
         addTool(tools, "routine_suggest", "사용 기록에서 자주 쓰는 앱·시간대를 찾아 루틴 후보 최대 3개 제안. 입력을 저장하지 않음", EveAssist.routineSchema());
         addTool(tools, "memory_tidy", "같은 주제에서 내용이 겹치는 기억을 찾아 정리안 최대 5개 제안. 입력을 저장하지 않음", EveAssist.memorySchema());
+        addTool(tools, "vault_put", "빌레 전용 키: 암호화된 백업 저장(최근 7개 유지)", VaultSupport.putSchema());
+        addTool(tools, "vault_list", "빌레 전용 키: 백업 목록(최신순)", VaultSupport.listSchema());
+        addTool(tools, "vault_get", "빌레 전용 키: 백업 하나 받기", VaultSupport.getSchema());
+        addTool(tools, "vault_delete", "빌레 전용 키: 백업 하나(id) 또는 전부(all) 삭제", VaultSupport.deleteSchema());
         addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
         ObjectNode batchSchema = JSON.createObjectNode();
         batchSchema.put("type", "object");

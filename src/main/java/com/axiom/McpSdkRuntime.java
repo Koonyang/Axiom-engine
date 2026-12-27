@@ -3,6 +3,7 @@ package com.axiom;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
@@ -44,6 +45,11 @@ import java.util.concurrent.CountDownLatch;
  * JSON-RPC dispatch, validation, notifications, and Streamable HTTP framing.
  */
 final class McpSdkRuntime {
+    private static final String CALLER = "axiom.caller";
+
+    /** Resolves an API key to its caller, or null when it is not valid. */
+    interface KeyAuthenticator { Caller authenticate(String token) throws Exception; }
+
     private McpSdkRuntime() {}
 
     private static final ObjectMapper JSON = new ObjectMapper()
@@ -78,7 +84,7 @@ final class McpSdkRuntime {
                 .build();
             builder.toolCall(tool, (exchange, request) -> {
                 try {
-                    String text = Main.callToolText(name, request.arguments());
+                    String text = Main.callToolText(name, request.arguments(), callerOf(exchange.transportContext()));
                     return McpSchema.CallToolResult.builder()
                         .addTextContent(text)
                         .isError(false)
@@ -98,6 +104,11 @@ final class McpSdkRuntime {
         McpJsonMapper mapper = jsonMapper();
         StdioServerTransportProvider transport = new StdioServerTransportProvider(mapper, input, output);
         return createServer(transport, mapper);
+    }
+
+    /** The HTTP filter always sets a caller. STDIO has no requests and is the local owner. */
+    private static Caller callerOf(McpTransportContext context) {
+        return context != null && context.get(CALLER) instanceof Caller caller ? caller : Caller.FULL;
     }
 
     static void runStdio() throws Exception {
@@ -150,6 +161,10 @@ final class McpSdkRuntime {
     }
 
     static Server createHttpServer(String token, int port) throws Exception {
+        return createHttpServer(token, port, ApiKeyStore::authenticate);
+    }
+
+    static Server createHttpServer(String token, int port, KeyAuthenticator keys) throws Exception {
         if (token == null || token.isBlank()) {
             throw new IllegalArgumentException("HTTP bearer token is required.");
         }
@@ -159,6 +174,11 @@ final class McpSdkRuntime {
                 .jsonMapper(mapper)
                 .mcpEndpoint("/mcp")
                 .maxRequestSize(27 * 1024 * 1024)
+                .contextExtractor(request -> {
+                    Object caller = request.getAttribute(CALLER);
+                    if (caller == null) throw new IllegalStateException("Unauthenticated MCP request.");
+                    return McpTransportContext.create(Map.of(CALLER, caller));
+                })
                 .build();
         createServer(transport, mapper);
 
@@ -172,7 +192,7 @@ final class McpSdkRuntime {
         context.setContextPath("/");
         context.addServlet(new ServletHolder(new HealthServlet()), "/health");
         context.addServlet(new ServletHolder(transport), "/mcp");
-        context.addFilter(new FilterHolder(new BearerAuthFilter(token)), "/mcp",
+        context.addFilter(new FilterHolder(new BearerAuthFilter(token, keys)), "/mcp",
             EnumSet.of(DispatcherType.REQUEST));
         context.addServlet(new ServletHolder(new AdminConsoleServlet()), "/admin/console");
         context.addServlet(new ServletHolder(new ApiKeyAdminServlet()), "/admin/api-keys/*");
@@ -196,7 +216,10 @@ final class McpSdkRuntime {
         private final byte[] expected;
         private final String allowedOrigin;
 
-        private BearerAuthFilter(String token) {
+        private final KeyAuthenticator keys;
+
+        private BearerAuthFilter(String token, KeyAuthenticator keys) {
+            this.keys = keys;
             this.expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
             this.allowedOrigin = System.getenv("AXIOM_ALLOWED_ORIGIN");
         }
@@ -216,18 +239,22 @@ final class McpSdkRuntime {
             String authorization = httpRequest.getHeader("Authorization");
             byte[] supplied = authorization == null ? new byte[0] : authorization.getBytes(StandardCharsets.UTF_8);
             if (MessageDigest.isEqual(expected, supplied)) {
+                request.setAttribute(CALLER, Caller.FULL);
                 chain.doFilter(request, response);
                 return;
             }
             if (authorization != null && authorization.startsWith("Bearer axm_live_")) {
+                Caller caller;
                 try {
-                    if (ApiKeyStore.authenticate(authorization.substring("Bearer ".length()))) {
-                        chain.doFilter(request, response);
-                        return;
-                    }
+                    caller = keys.authenticate(authorization.substring("Bearer ".length()));
                 } catch (Exception e) {
                     httpResponse.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE,
                         "API key verification storage is unavailable.");
+                    return;
+                }
+                if (caller != null) {
+                    request.setAttribute(CALLER, caller);
+                    chain.doFilter(request, response);
                     return;
                 }
             }
@@ -304,6 +331,7 @@ final class McpSdkRuntime {
             <button id="load">키 목록 불러오기</button>
             <hr><h2>새 키 발급</h2>
             <input id="name" maxlength="100" placeholder="클라이언트 이름 (예: gemini-agent)">
+            <p><label><input id="eve" type="checkbox" style="width:auto"> 빌레 전용 (빌레 앱에 넣을 키. 다른 파일에는 접근할 수 없어)</label></p>
             <button id="create">API 키 발급</button>
             <div id="status" role="status"></div><section id="keys"></section>
             <script>
@@ -315,7 +343,7 @@ final class McpSdkRuntime {
               return r.status===204?null:r.json();}
             function render(items){const root=$("keys");root.replaceChildren();
               for(const k of items){const d=document.createElement("div");d.className="row";
-                const info=document.createElement("div");info.textContent=k.name+" · "+(k.active?"활성":"폐기됨")+" · 사용 "+k.usage_count+"회";
+                const info=document.createElement("div");info.textContent=k.name+(k.scope==="eve"?" · 빌레 전용":"")+" · "+(k.active?"활성":"폐기됨")+" · 사용 "+k.usage_count+"회";
                 const meta=document.createElement("div");meta.className="muted";meta.textContent="ID: "+k.id+" · 생성: "+k.created_at;
                 d.append(info,meta);if(k.active){const b=document.createElement("button");b.textContent="이 키 폐기";
                   b.onclick=async()=>{if(!confirm(k.name+" 키를 폐기할까?"))return;try{await api("/admin/api-keys/"+encodeURIComponent(k.id),{method:"DELETE"});await load();}
@@ -324,7 +352,7 @@ final class McpSdkRuntime {
               catch(e){status(e.message);}}
             $("load").onclick=load;
             $("create").onclick=async()=>{try{const data=await api("/admin/api-keys",{method:"POST",headers:{"Content-Type":"application/json"},
-                body:JSON.stringify({name:$("name").value.trim()})});
+                body:JSON.stringify({name:$("name").value.trim(),scope:$("eve").checked?"eve":"full"})});
                 status("키 발급 완료. 토큰은 이번에만 표시돼. 안전한 곳에 복사해 보관해.");
                 const box=document.createElement("div");box.className="row";const label=document.createElement("p");label.textContent="새 API 키 (다시 조회할 수 없음)";
                 const value=document.createElement("textarea");value.readOnly=true;value.value=data.token;value.rows=3;value.style.width="100%";
@@ -365,6 +393,7 @@ final class McpSdkRuntime {
                     item.put("active", key.active());
                     item.put("usage_count", key.usageCount());
                     item.put("last_used_at", key.lastUsedAt());
+                    item.put("scope", key.scope());
                 }
                 JSON.writeValue(response.getOutputStream(), array);
             } catch (Exception e) {
@@ -382,7 +411,10 @@ final class McpSdkRuntime {
                 }
                 JsonNode input = JSON.readTree(body);
                 String name = input == null ? null : input.path("name").asText(null);
-                ApiKeyStore.IssuedKey issued = ApiKeyStore.create(name);
+                String scope = input == null ? null : input.path("scope").asText(null);
+                Caller caller = Caller.fromRecord(scope, Caller.EVE.space());
+                if (caller == null) throw new IllegalArgumentException("scope must be full or eve.");
+                ApiKeyStore.IssuedKey issued = ApiKeyStore.create(name, caller);
                 response.setStatus(HttpServletResponse.SC_CREATED);
                 response.setContentType("application/json; charset=utf-8");
                 response.setHeader("Cache-Control", "no-store");
@@ -391,6 +423,7 @@ final class McpSdkRuntime {
                 result.put("name", issued.name());
                 result.put("token", issued.token());
                 result.put("created_at", issued.createdAt());
+                result.put("scope", caller.scope());
                 JSON.writeValue(response.getOutputStream(), result);
             } catch (IllegalArgumentException e) {
                 response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());

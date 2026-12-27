@@ -42,6 +42,9 @@ public final class Main {
             return thread;
         }, new ThreadPoolExecutor.AbortPolicy());
     private static final Map<String, Future<JsonNode>> TASKS = new ConcurrentHashMap<>();
+    /** Which kind of caller made each task; others are told the task does not exist. */
+    private static final Map<String, Caller> TASK_OWNERS = new ConcurrentHashMap<>();
+    private static final VaultSupport VAULT = new VaultSupport(new VaultSupport.S3Store(), java.time.Clock.systemUTC());
     private static final Map<String, Long> TASK_COMPLETED_AT = new ConcurrentHashMap<>();
     private static final Path ROOT = Paths.get("").toAbsolutePath().normalize();
     private static final Path INPUT = ROOT.resolve("data/input").normalize();
@@ -127,7 +130,23 @@ public final class Main {
 
 
     static String callToolText(String name, Map<String, Object> arguments) throws Exception {
-        JsonNode wrapped = callTool(name, JSON.valueToTree(arguments));
+        return callToolText(name, arguments, Caller.FULL);
+    }
+
+    /** Every tool call passes through here, so this is where access is decided. */
+    static String callToolText(String name, Map<String, Object> arguments, Caller caller) throws Exception {
+        JsonNode a = JSON.valueToTree(arguments == null ? Map.of() : arguments);
+        caller.requireAllowed(name, a.path("tool_name").asText(""));
+        if (Caller.isVaultTool(name)) return JSON.writeValueAsString(VAULT.call(name, a, caller.space()));
+        if (a.hasNonNull("task_id") && TASKS.containsKey(a.path("task_id").asText())
+                && !caller.equals(TASK_OWNERS.get(a.path("task_id").asText()))) {
+            throw new IllegalArgumentException("작업을 찾을 수 없습니다.");
+        }
+        JsonNode wrapped = callTool(name, a);
+        if (name.equals("submit_batch")) {
+            TASK_OWNERS.keySet().retainAll(TASKS.keySet());
+            TASK_OWNERS.put(JSON.readTree(wrapped.path("content").path(0).path("text").asText()).path("task_id").asText(), caller);
+        }
         JsonNode content = wrapped.path("content");
         if (!content.isArray() || content.isEmpty()) {
             return JSON.writeValueAsString(wrapped);
