@@ -14,7 +14,7 @@ class AuthCacheTest {
     private final AuthCache cache = new AuthCache(1000, now::get);
 
     private boolean auth(String hash, boolean valid) throws Exception {
-        return cache.authenticate("id", hash, () -> { checks.incrementAndGet(); return valid; });
+        return cache.authenticate("id", hash, () -> { checks.incrementAndGet(); return valid ? Caller.EVE : null; }) == Caller.EVE;
     }
 
     @Test

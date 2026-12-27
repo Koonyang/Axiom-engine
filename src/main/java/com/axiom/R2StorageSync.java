@@ -347,7 +347,7 @@ final class R2StorageSync {
         LOGGER.info(() -> "Axiom storage upload complete: key=" + key + ", bytes=" + size);
     }
 
-    private static S3Client client() {
+    static S3Client client() {
         return S3Client.builder()
             .endpointOverride(URI.create(required("AXIOM_S3_ENDPOINT")))
             .region(Region.of(System.getenv().getOrDefault("AXIOM_S3_REGION", "auto")))
@@ -357,7 +357,7 @@ final class R2StorageSync {
             .build();
     }
 
-    private static boolean configured() {
+    static boolean configured() {
         long present = REQUIRED.stream().filter(k -> {
             String value = System.getenv(k);
             return value != null && !value.isBlank();

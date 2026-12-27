@@ -44,7 +44,7 @@ final class ApiKeyStore {
 
     record IssuedKey(String id, String name, String token, String createdAt) {}
     record KeyInfo(String id, String name, String createdAt, boolean active,
-                   long usageCount, String lastUsedAt) {}
+                   long usageCount, String lastUsedAt, String scope) {}
 
     static boolean configured() {
         return System.getenv("AXIOM_S3_ENDPOINT") != null
@@ -57,7 +57,7 @@ final class ApiKeyStore {
             && !System.getenv("AXIOM_S3_SECRET_KEY").isBlank();
     }
 
-    static IssuedKey create(String name) throws Exception {
+    static IssuedKey create(String name, Caller caller) throws Exception {
         requireConfigured();
         if (name == null || name.isBlank() || name.length() > 80) {
             throw new IllegalArgumentException("name은 1~80자여야 합니다.");
@@ -75,6 +75,8 @@ final class ApiKeyStore {
         record.put("created_at", createdAt);
         record.put("active", true);
         record.put("usage_count", 0);
+        record.put("scope", caller.scope());
+        if (caller.isEve()) record.put("space", caller.space());
         try (S3Client s3 = client()) {
             s3.putObject(PutObjectRequest.builder().bucket(bucket()).key(key(id))
                 .contentType("application/json").build(),
@@ -83,25 +85,27 @@ final class ApiKeyStore {
         return new IssuedKey(id, name.trim(), token, createdAt);
     }
 
-    static boolean authenticate(String token) throws Exception {
-        if (token == null || !token.startsWith("axm_live_")) return false;
+    /** Null when the token is not a valid key. */
+    static Caller authenticate(String token) throws Exception {
+        if (token == null || !token.startsWith("axm_live_")) return null;
         int dot = token.indexOf('.', 9);
-        if (dot < 0) return false;
+        if (dot < 0) return null;
         String id = token.substring(9, dot);
-        if (!id.matches("[a-f0-9]{32}") || dot == token.length() - 1) return false;
+        if (!id.matches("[a-f0-9]{32}") || dot == token.length() - 1) return null;
         requireConfigured();
         String tokenHash = hash(token);
-        boolean ok = CACHE.authenticate(id, tokenHash, () -> verify(id, tokenHash));
-        if (ok) scheduleUsageFlush();
-        return ok;
+        Caller caller = CACHE.authenticate(id, tokenHash, () -> verify(id, tokenHash));
+        if (caller != null) scheduleUsageFlush();
+        return caller;
     }
 
-    private static boolean verify(String id, String tokenHash) throws Exception {
+    private static Caller verify(String id, String tokenHash) throws Exception {
         try (S3Client s3 = client()) {
             ObjectNode record = read(s3, id);
-            if (record == null || !record.path("active").asBoolean(false)) return false;
-            return MessageDigest.isEqual(record.path("token_hash").asText("").getBytes(StandardCharsets.US_ASCII),
+            if (record == null || !record.path("active").asBoolean(false)) return null;
+            boolean matches = MessageDigest.isEqual(record.path("token_hash").asText("").getBytes(StandardCharsets.US_ASCII),
                 tokenHash.getBytes(StandardCharsets.US_ASCII));
+            return matches ? Caller.fromRecord(record.path("scope").asText(null), record.path("space").asText(null)) : null;
         }
     }
 
@@ -175,7 +179,8 @@ final class ApiKeyStore {
     private static KeyInfo info(JsonNode r) {
         return new KeyInfo(r.path("id").asText(), r.path("name").asText(),
             r.path("created_at").asText(), r.path("active").asBoolean(),
-            r.path("usage_count").asLong(), r.path("last_used_at").asText(""));
+            r.path("usage_count").asLong(), r.path("last_used_at").asText(""),
+            r.path("scope").asText(Caller.FULL_SCOPE));
     }
 
     private static ObjectNode read(S3Client s3, String id) throws Exception {
