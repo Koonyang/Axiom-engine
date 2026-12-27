@@ -1624,27 +1624,17 @@ public final class Main {
         return DatasetPathSupport.outputFile(name, OUTPUT);
     }
 
+    // Compatibility wrappers keep existing tool implementations stable.
     private static int requiredInt(JsonNode n, String key) {
-
-        JsonNode value = n.get(key);
-        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt())
-            throw new IllegalArgumentException("필수 정수 누락 또는 범위 초과: " + key);
-        return value.asInt();
+        return ToolArgumentSupport.requiredInt(n, key);
     }
 
     private static String requiredText(JsonNode n, String key) {
-        JsonNode v = n.get(key);
-        if (v == null || v.isNull() || !v.isValueNode() || v.asText().isBlank())
-            throw new IllegalArgumentException("필수 문자열 누락: " + key);
-        return v.asText();
+        return ToolArgumentSupport.requiredText(n, key);
     }
 
     private static double requiredDouble(JsonNode n, String key) {
-        JsonNode v = n.get(key);
-        if (v == null || !v.isNumber()) throw new IllegalArgumentException("필수 숫자 누락: " + key);
-        double d = v.asDouble();
-        if (!Double.isFinite(d)) throw new IllegalArgumentException("유효하지 않은 숫자: " + key);
-        return d;
+        return ToolArgumentSupport.requiredDouble(n, key);
     }
 
     static String safeMessage(Exception e) {
