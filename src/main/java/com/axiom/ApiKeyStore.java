@@ -17,14 +17,28 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Logger;
 
 /** Durable API-key registry stored in the configured S3-compatible bucket. */
 final class ApiKeyStore {
+    private static final Logger LOGGER = Logger.getLogger(ApiKeyStore.class.getName());
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String PREFIX = "control/api-keys/";
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Map<String, Object> LOCKS = new ConcurrentHashMap<>();
+    /** A key revoked by another process stays usable for at most this long. Revoking here takes effect at once. */
+    private static final long CACHE_TTL_MS = 60_000;
+    private static final long USAGE_FLUSH_SECONDS = 5;
+    private static final AuthCache CACHE = new AuthCache(CACHE_TTL_MS, System::currentTimeMillis);
+    private static final AtomicBoolean FLUSH_SCHEDULED = new AtomicBoolean();
+    private static final ScheduledExecutorService FLUSHER = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "axiom-key-usage");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private ApiKeyStore() {}
 
@@ -76,28 +90,43 @@ final class ApiKeyStore {
         String id = token.substring(9, dot);
         if (!id.matches("[a-f0-9]{32}") || dot == token.length() - 1) return false;
         requireConfigured();
-        ObjectNode record;
-        try (S3Client s3 = client()) {
-            record = read(s3, id);
-        } catch (NoSuchKeyException e) {
-            return false;
-        }
-        if (record == null || !record.path("active").asBoolean(false)) return false;
-        byte[] expected = record.path("token_hash").asText("").getBytes(StandardCharsets.US_ASCII);
-        byte[] supplied = hash(token).getBytes(StandardCharsets.US_ASCII);
-        if (!MessageDigest.isEqual(expected, supplied)) return false;
-        return recordUsage(id);
+        String tokenHash = hash(token);
+        boolean ok = CACHE.authenticate(id, tokenHash, () -> verify(id, tokenHash));
+        if (ok) scheduleUsageFlush();
+        return ok;
     }
 
-    private static boolean recordUsage(String id) throws Exception {
-        synchronized (LOCKS.computeIfAbsent(id, ignored -> new Object())) {
-            try (S3Client s3 = client()) {
-                ObjectNode record = read(s3, id);
-                if (record == null || !record.path("active").asBoolean(false)) return false;
-                record.put("usage_count", record.path("usage_count").asLong(0) + 1);
-                record.put("last_used_at", Instant.now().toString());
-                write(s3, id, record);
-                return true;
+    private static boolean verify(String id, String tokenHash) throws Exception {
+        try (S3Client s3 = client()) {
+            ObjectNode record = read(s3, id);
+            if (record == null || !record.path("active").asBoolean(false)) return false;
+            return MessageDigest.isEqual(record.path("token_hash").asText("").getBytes(StandardCharsets.US_ASCII),
+                tokenHash.getBytes(StandardCharsets.US_ASCII));
+        }
+    }
+
+    private static void scheduleUsageFlush() {
+        if (FLUSH_SCHEDULED.compareAndSet(false, true)) {
+            FLUSHER.schedule(ApiKeyStore::flushUsage, USAGE_FLUSH_SECONDS, TimeUnit.SECONDS);
+        }
+    }
+
+    /** Usage counts are statistics only, so a storage failure keeps them for the next flush instead of failing calls. */
+    private static void flushUsage() {
+        FLUSH_SCHEDULED.set(false);
+        for (Map.Entry<String, Long> used : CACHE.drainUsage().entrySet()) {
+            String id = used.getKey();
+            synchronized (CACHE.lock(id)) {
+                try (S3Client s3 = client()) {
+                    ObjectNode record = read(s3, id);
+                    if (record == null) continue;
+                    record.put("usage_count", record.path("usage_count").asLong(0) + used.getValue());
+                    record.put("last_used_at", Instant.now().toString());
+                    write(s3, id, record);
+                } catch (Exception e) {
+                    CACHE.restoreUsage(id, used.getValue());
+                    LOGGER.warning(() -> "API key usage update failed: " + e.getClass().getSimpleName());
+                }
             }
         }
     }
@@ -130,7 +159,8 @@ final class ApiKeyStore {
     static boolean revoke(String id) throws Exception {
         requireConfigured();
         if (id == null || !id.matches("[a-f0-9]{32}")) return false;
-        synchronized (LOCKS.computeIfAbsent(id, ignored -> new Object())) {
+        synchronized (CACHE.lock(id)) {
+            CACHE.evict(id);
             try (S3Client s3 = client()) {
                 ObjectNode record = read(s3, id);
                 if (record == null) return false;

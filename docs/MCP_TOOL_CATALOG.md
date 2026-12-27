@@ -1,6 +1,6 @@
 # MCP Tool Catalog
 
-This page records the 19 tools exposed by the deployed Axiom Engine MCP server.
+This page records the main tools exposed by the deployed Axiom Engine MCP server.
 
 | Tool | Purpose |
 |---|---|
@@ -17,6 +17,8 @@ This page records the 19 tools exposed by the deployed Axiom Engine MCP server.
 | `transform_file` | Select, drop, and rename CSV columns into a new output file. |
 | `add_column_dataset` | Add a derived numeric column using a constant arithmetic operation. |
 | `benchmark_dataset` | Generate 5/20/25 MiB server-side CSVs, optionally up to 256 columns, and report timings plus JVM heap metrics. |
+| `routine_suggest` | Suggest up to 3 routines from app usage events (for the Eve app). Input is not stored. |
+| `memory_tidy` | Suggest up to 5 merges of overlapping memories (for the Eve app). Input is not stored. |
 | `submit_batch` | Submit a supported operation for asynchronous background execution. |
 | `get_task_status` | Check the status of an asynchronous task. |
 | `get_task_result` | Retrieve an asynchronous task result; repeatable until acknowledged or expired. |
@@ -111,3 +113,10 @@ Runs a combined CSV workflow with one source read and one final output write. Su
 ## Adaptive sorting
 
 `sort_dataset` attempts in-memory sorting only for files up to 20 MiB, subject to a dynamic memory budget capped at 25% of JVM max heap, a reserved heap safety margin, 250,000 rows, and 5,000,000 cells. Only one in-memory sort may run at a time. If any guard is exceeded, it falls back to external merge sort. External-sort runs are also capped by an estimated 8 MiB per chunk or 5,000 rows, whichever comes first, so very wide rows do not create oversized in-memory chunks. Both paths preserve source order for equal sort keys. `benchmark_dataset` accepts 5, 20, or 25 MiB and an optional `wide_columns` value from 0 to 252 (256 columns total). It reports JVM max heap, the actual sort-time memory budget, the estimated retained-row memory when in-memory sorting is selected, current heap samples, and the sum of per-pool JVM heap peak high-water metrics; peak values are not per-operation maxima.
+
+## Eve (빌레) assistant tools
+
+Both run synchronously or through `submit_batch`. For these two, `submit_batch` waits up to 3 seconds so that the first poll normally finds the result. Neither writes personal data to disk or object storage; async results stay in memory until acknowledged or expired.
+
+- `routine_suggest`: `{events: [{at, tool, app, routine}], failures?: [{app, pkg}], timezone?}` → `{suggestions: [{name, triggers, packageName?, reason}]}`. `at` is epoch milliseconds; `timezone` defaults to `Asia/Seoul`. An app qualifies when it was used in one 3-hour window on 5 or more days, or screen automation ran in it on 3 or more days.
+- `memory_tidy`: `{items: [{id, topic, text}]}` → `{merges: [{text, topic, removeIds, reason}]}`. `text` is an existing sentence, kept verbatim, and its own id is not in `removeIds`. Sentences are merged only when every word of the removed one appears in the kept one.

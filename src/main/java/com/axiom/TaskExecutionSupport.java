@@ -33,7 +33,8 @@ final class TaskExecutionSupport {
             String toolName = a.path("tool_name").asText("calculate");
             JsonNode arguments = a.has("arguments") ? a.path("arguments").deepCopy() : a.deepCopy();
             if (!Set.of("calculate", "matrix_operation", "analyze_dataset", "group_dataset",
-                    "read_dataset_chunk", "sort_dataset", "filter_dataset", "transform_file", "add_column_dataset").contains(toolName)) {
+                    "read_dataset_chunk", "sort_dataset", "filter_dataset", "transform_file", "add_column_dataset",
+                    "routine_suggest", "memory_tidy").contains(toolName)) {
                 throw new IllegalArgumentException("비동기 실행을 지원하지 않는 도구입니다: " + toolName);
             }
             future = jobs.submit(() -> {

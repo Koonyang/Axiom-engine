@@ -29,6 +29,8 @@ static ObjectNode toolsList() {
         addTool(tools, "pipeline_dataset", "CSV 필터 → 그룹 집계 → 정렬을 한 번에 수행하고 최종 결과만 저장. 그룹 집계 파이프라인은 include_profile=true일 때 profile_ms에 파일 읽기, CSV 파싱, 행 처리, 숫자 변환, 집계, 결과 구성, 정렬, 파일 쓰기 시간을 반환합니다. 기본값 false.", pipelineSchema());
         addTool(tools, "transform_file", "CSV 열 선택·제거·이름 변경 후 새 파일 생성", transformSchema());
         addTool(tools, "add_column_dataset", "기존 숫자 열에 상수를 더하거나 빼거나 곱하거나 나눠 새 열을 생성", schema("file", "string", "new_column", "string", "source_column", "string", "operation", "string", "value", "number"));
+        addTool(tools, "routine_suggest", "사용 기록에서 자주 쓰는 앱·시간대를 찾아 루틴 후보 최대 3개 제안. 입력을 저장하지 않음", EveAssist.routineSchema());
+        addTool(tools, "memory_tidy", "같은 주제에서 내용이 겹치는 기억을 찾아 정리안 최대 5개 제안. 입력을 저장하지 않음", EveAssist.memorySchema());
         addTool(tools, "execute_code", "별도 인증 Sandbox Worker에서 격리 Java 코드 실행 (기본 비활성화)", schema("language", "string", "code", "string", "timeout_seconds", "integer"));
         ObjectNode batchSchema = JSON.createObjectNode();
         batchSchema.put("type", "object");

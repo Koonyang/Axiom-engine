@@ -28,6 +28,7 @@ public final class Main {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_TRACKED_TASKS = 100;
     private static final long TASK_RESULT_TTL_MS = TimeUnit.MINUTES.toMillis(30);
+    private static final long ASSIST_WAIT_MS = 3_000;
     private static final long MAX_CSV_BYTES = 25L * 1024 * 1024;
     private static final int MAX_CSV_COLUMNS = 256;
     private static final Semaphore IN_MEMORY_SORT_PERMIT = new Semaphore(1);
@@ -96,8 +97,13 @@ public final class Main {
             case "pipeline_dataset" -> result = pipelineDataset(a);
             case "transform_file" -> result = transform(a);
             case "add_column_dataset" -> result = addColumnDataset(a);
+            case "routine_suggest" -> result = EveAssist.routineSuggest(a);
+            case "memory_tidy" -> result = EveAssist.memoryTidy(a);
             case "execute_code" -> result = executeCode(a);
-            case "submit_batch" -> result = submit(a);
+            case "submit_batch" -> {
+                result = submit(a);
+                awaitAssistTask(a.path("tool_name").asText(), result.path("task_id").asText());
+            }
             case "get_task_status" -> result = taskStatus(a);
             case "get_task_result" -> result = taskResult(a);
             case "acknowledge_task" -> result = acknowledge(a);
@@ -1563,6 +1569,22 @@ public final class Main {
             Main::checkCancellation, Main::validateCsvHeaders);
     }
 
+    /**
+     * The Eve app submits, polls once, then sleeps for hours, longer than results are kept.
+     * These jobs take milliseconds, so wait briefly and let that one poll find the result.
+     */
+    private static void awaitAssistTask(String toolName, String taskId) {
+        Future<JsonNode> f = EveAssist.TOOLS.contains(toolName) ? TASKS.get(taskId) : null;
+        if (f == null) return;
+        try {
+            f.get(ASSIST_WAIT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | CancellationException | TimeoutException e) {
+            // The task keeps its own state; get_task_status and get_task_result report it.
+        }
+    }
+
     private static JsonNode runAsyncTool(String name, JsonNode arguments) throws Exception {
         JsonNode result = switch (name) {
             case "calculate" -> calculate(arguments);
@@ -1574,6 +1596,8 @@ public final class Main {
             case "filter_dataset" -> filter(arguments);
             case "transform_file" -> transform(arguments);
             case "add_column_dataset" -> addColumnDataset(arguments);
+            case "routine_suggest" -> EveAssist.routineSuggest(arguments);
+            case "memory_tidy" -> EveAssist.memoryTidy(arguments);
             default -> throw new IllegalArgumentException("지원하지 않는 비동기 도구입니다: " + name);
         };
         if (Set.of("analyze_dataset", "group_dataset", "sort_dataset", "filter_dataset",
