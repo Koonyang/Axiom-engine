@@ -25,7 +25,7 @@ class McpSdkRuntimeTest {
                 "analyze_dataset", "benchmark_dataset", "group_dataset", "read_dataset_chunk",
                 "inspect_output_storage", "preview_output_cleanup",
                 "sort_dataset", "filter_dataset", "transform_file", "add_column_dataset",
-                "submit_batch", "get_task_status", "get_task_result", "acknowledge_task", "cancel_task")));
+                "routine_suggest", "memory_tidy", "submit_batch", "get_task_status", "get_task_result", "acknowledge_task", "cancel_task")));
 
             McpSchema.Tool group = tools.stream()
                 .filter(tool -> tool.name().equals("group_dataset"))

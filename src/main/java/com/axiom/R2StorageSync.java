@@ -18,9 +18,14 @@ import java.net.URI;
 import java.nio.file.*;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.logging.Logger;
 
 /**
@@ -30,6 +35,7 @@ import java.util.logging.Logger;
 final class R2StorageSync {
     private static final Logger LOGGER = Logger.getLogger(R2StorageSync.class.getName());
     private static final long MAX_OBJECT_BYTES = 25L * 1024 * 1024;
+    private static final int RESTORE_THREADS = 16;
     private static final List<String> REQUIRED = List.of(
         "AXIOM_S3_ENDPOINT", "AXIOM_S3_BUCKET", "AXIOM_S3_ACCESS_KEY", "AXIOM_S3_SECRET_KEY"
     );
@@ -39,8 +45,8 @@ final class R2StorageSync {
     static void restore(Path input, Path output) throws IOException {
         if (!configured()) return;
         try (S3Client s3 = client()) {
-            RestoreStats inputStats = restorePrefix(s3, input, "input/");
-            RestoreStats outputStats = restorePrefix(s3, output, "output/");
+            RestoreStats inputStats = restorePrefix(s3, required("AXIOM_S3_BUCKET"), input, "input/");
+            RestoreStats outputStats = restorePrefix(s3, required("AXIOM_S3_BUCKET"), output, "output/");
             LOGGER.info(() -> "Axiom storage restore complete: input_files=" + inputStats.files()
                 + ", input_bytes=" + inputStats.bytes()
                 + ", output_files=" + outputStats.files()
@@ -263,51 +269,70 @@ final class R2StorageSync {
         upload(s3, file, "output/" + file.getFileName());
     }
 
-    private record RestoreStats(long files, long bytes) { }
+    record RestoreStats(long files, long bytes) { }
 
-    private static RestoreStats restorePrefix(S3Client s3, Path root, String prefix) throws IOException {
-        String bucket = required("AXIOM_S3_BUCKET");
-        String token = null;
-        long restoredFiles = 0;
-        long restoredBytes = 0;
-        do {
-            ListObjectsV2Request.Builder request = ListObjectsV2Request.builder()
-                .bucket(bucket).prefix(prefix).maxKeys(1000);
-            if (token != null) request.continuationToken(token);
-            ListObjectsV2Response page = s3.listObjectsV2(request.build());
-            for (S3Object object : page.contents()) {
-                String key = object.key();
-                String filename = key.substring(prefix.length());
-                if (filename.isBlank() || filename.contains("/") || filename.equals(".") || filename.equals("..")) continue;
-                if (object.size() > MAX_OBJECT_BYTES) {
-                    throw new IOException("저장된 CSV가 25 MiB 제한을 초과했습니다: " + filename);
-                }
-                Path target = root.resolve(filename).normalize();
-                if (!target.getParent().equals(root.toAbsolutePath().normalize())
-                        && !target.getParent().equals(root.normalize())) {
-                    throw new IOException("잘못된 외부 저장소 객체 경로입니다: " + key);
-                }
-                Files.createDirectories(root);
-                Path temp = Files.createTempFile(root, ".r2-restore-", ".tmp");
-                try {
-                    Files.deleteIfExists(temp);
-                    s3.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build(),
-                        ResponseTransformer.toFile(temp));
-                    long restoredSize = Files.size(temp);
-                    try {
-                        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                    } catch (AtomicMoveNotSupportedException e) {
-                        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+    /** Startup blocks on this, so objects are fetched in parallel. */
+    static RestoreStats restorePrefix(S3Client s3, String bucket, Path root, String prefix) throws IOException {
+        Files.createDirectories(root);
+        ExecutorService pool = Executors.newFixedThreadPool(RESTORE_THREADS, task -> {
+            Thread thread = new Thread(task, "axiom-restore");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            List<Future<Long>> downloads = new ArrayList<>();
+            String token = null;
+            do {
+                ListObjectsV2Request.Builder request = ListObjectsV2Request.builder()
+                    .bucket(bucket).prefix(prefix).maxKeys(1000);
+                if (token != null) request.continuationToken(token);
+                ListObjectsV2Response page = s3.listObjectsV2(request.build());
+                for (S3Object object : page.contents()) {
+                    String filename = object.key().substring(prefix.length());
+                    if (filename.isBlank() || filename.contains("/") || filename.equals(".") || filename.equals("..")) continue;
+                    if (object.size() > MAX_OBJECT_BYTES) {
+                        throw new IOException("저장된 CSV가 25 MiB 제한을 초과했습니다: " + filename);
                     }
-                    restoredFiles++;
-                    restoredBytes += restoredSize;
-                } finally {
-                    Files.deleteIfExists(temp);
+                    downloads.add(pool.submit(() -> restoreObject(s3, bucket, root, object.key(), filename)));
                 }
+                token = page.isTruncated() ? page.nextContinuationToken() : null;
+            } while (token != null);
+            long bytes = 0;
+            for (Future<Long> download : downloads) bytes += download.get();
+            return new RestoreStats(downloads.size(), bytes);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("저장소 복구가 중단되었습니다.", e);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException io) throw io;
+            if (e.getCause() instanceof RuntimeException runtime) throw runtime;
+            throw new IOException("저장소 복구에 실패했습니다.", e.getCause());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static long restoreObject(S3Client s3, String bucket, Path root, String key, String filename) throws IOException {
+        Path target = root.resolve(filename).normalize();
+        if (!target.getParent().equals(root.toAbsolutePath().normalize())
+                && !target.getParent().equals(root.normalize())) {
+            throw new IOException("잘못된 외부 저장소 객체 경로입니다: " + key);
+        }
+        Path temp = Files.createTempFile(root, ".r2-restore-", ".tmp");
+        try {
+            Files.deleteIfExists(temp);
+            s3.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build(),
+                ResponseTransformer.toFile(temp));
+            long restoredSize = Files.size(temp);
+            try {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
             }
-            token = page.isTruncated() ? page.nextContinuationToken() : null;
-        } while (token != null);
-        return new RestoreStats(restoredFiles, restoredBytes);
+            return restoredSize;
+        } finally {
+            Files.deleteIfExists(temp);
+        }
     }
 
     private static void upload(S3Client s3, Path file, String key) throws IOException {
