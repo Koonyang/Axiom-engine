@@ -183,7 +183,7 @@ final class GroupDatasetSupport {
 
             if (includeProfile) resultMaterializationMs = (System.nanoTime() - materializationStarted) / 1_000_000.0;
             long outputWriteStarted = includeProfile ? System.nanoTime() : 0L;
-            Path output = outputFile("grouped-" + UUID.randomUUID() + ".csv");
+            Path output = outputFileResolver.resolve("grouped-" + UUID.randomUUID() + ".csv");
             try (Writer writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                  CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
