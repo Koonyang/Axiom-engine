@@ -782,7 +782,7 @@ public final class Main {
         double resultMaterializationMs = 0.0;
         double sortMs = 0.0;
         double outputWriteMs = 0.0;
-        ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
+        GroupDatasetSupport.ScanPhaseMetrics scanMetrics = new GroupDatasetSupport.ScanPhaseMetrics();
         try (CsvReadSupport.ProfiledCsvReader parser = new CsvReadSupport.ProfiledCsvReader(input, includeProfile)) {
             headers = parser.headers();
             validateCsvHeaders(headers);
