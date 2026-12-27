@@ -21,7 +21,7 @@ final class GroupDatasetSupport {
         long executionStarted = System.nanoTime();
         String groupColumn = ToolArgumentSupport.requiredText(a, "group_column");
         boolean multi = a.path("aggregations").isArray();
-        String responseFormat = a.path("response_format").asText("json").trim().toLowerCase(Locale.root);
+        String responseFormat = a.path("response_format").asText("json").trim().toLowerCase(Locale.ROOT);
         if (!Set.of("json", "compact").contains(responseFormat)) {
             throw new IllegalArgumentException("response_format은 json 또는 compact여야 합니다.");
         }
@@ -37,7 +37,7 @@ final class GroupDatasetSupport {
                 throw new IllegalArgumentException("aggregations는 1~10개의 집계를 지정해야 합니다.");
             }
             for (JsonNode item : requested) {
-                String operation = ToolArgumentSupport.requiredText(item, "operation").toLowerCase(Locale.root);
+                String operation = ToolArgumentSupport.requiredText(item, "operation").toLowerCase(Locale.ROOT);
                 String numericColumn = item.path("numeric_column").asText("").trim();
                 if (!Set.of("count", "sum", "mean", "min", "max").contains(operation)) {
                     throw new IllegalArgumentException("지원 연산: count, sum, mean, min, max");
@@ -49,7 +49,7 @@ final class GroupDatasetSupport {
                 aggregations.add(new GroupAggregation(operation, numericColumn, outputName));
             }
         } else {
-            String operation = ToolArgumentSupport.requiredText(a, "operation").toLowerCase(Locale.root);
+            String operation = ToolArgumentSupport.requiredText(a, "operation").toLowerCase(Locale.ROOT);
             String numericColumn = a.path("numeric_column").asText("").trim();
             if (!Set.of("count", "sum", "mean", "min", "max").contains(operation)) {
                 throw new IllegalArgumentException("지원 연산: count, sum, mean, min, max");
