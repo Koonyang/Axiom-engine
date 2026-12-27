@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -34,14 +35,14 @@ class McpSdkRuntimeTest {
             assertTrue(group.inputSchema().containsKey("properties"));
             assertFalse(group.inputSchema().isEmpty());
 
-            var cleanupSchemaMethod = Main.class.getDeclaredMethod("cleanupPreviewSchema");
-            cleanupSchemaMethod.setAccessible(true);
-            com.fasterxml.jackson.databind.JsonNode cleanupSchema =
-                (com.fasterxml.jackson.databind.JsonNode) cleanupSchemaMethod.invoke(null);
-            assertEquals(30, cleanupSchema.path("properties").path("older_than_days").path("default").asInt());
-            assertFalse(cleanupSchema.path("required").isArray()
-                && java.util.stream.StreamSupport.stream(cleanupSchema.path("required").spliterator(), false)
-                    .anyMatch(value -> value.asText().equals("older_than_days")));
+            McpSchema.Tool cleanup = tools.stream()
+                .filter(tool -> tool.name().equals("preview_output_cleanup"))
+                .findFirst().orElseThrow();
+            Map<?, ?> cleanupProperties = (Map<?, ?>) cleanup.inputSchema().get("properties");
+            Map<?, ?> olderThanDays = (Map<?, ?>) cleanupProperties.get("older_than_days");
+            assertEquals(30, ((Number) olderThanDays.get("default")).intValue());
+            assertFalse(((java.util.List<?>) cleanup.inputSchema().getOrDefault("required", java.util.List.of()))
+                .contains("older_than_days"));
         } finally {
             server.closeGracefully();
         }
