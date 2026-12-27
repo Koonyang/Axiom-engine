@@ -19,9 +19,9 @@ final class GroupDatasetSupport {
             OutputFileResolver outputFileResolver, java.util.function.Consumer<List<String>> validateCsvHeaders,
             Runnable checkCancellation) throws IOException {
         long executionStarted = System.nanoTime();
-        String groupColumn = requiredText(a, "group_column");
+        String groupColumn = ToolArgumentSupport.requiredText(a, "group_column");
         boolean multi = a.path("aggregations").isArray();
-        String responseFormat = a.path("response_format").asText("json").trim().toLowerCase(Locale.ROOT);
+        String responseFormat = a.path("response_format").asText("json").trim().toLowerCase(Locale.root);
         if (!Set.of("json", "compact").contains(responseFormat)) {
             throw new IllegalArgumentException("response_format은 json 또는 compact여야 합니다.");
         }
@@ -37,7 +37,7 @@ final class GroupDatasetSupport {
                 throw new IllegalArgumentException("aggregations는 1~10개의 집계를 지정해야 합니다.");
             }
             for (JsonNode item : requested) {
-                String operation = requiredText(item, "operation").toLowerCase(Locale.ROOT);
+                String operation = ToolArgumentSupport.requiredText(item, "operation").toLowerCase(Locale.root);
                 String numericColumn = item.path("numeric_column").asText("").trim();
                 if (!Set.of("count", "sum", "mean", "min", "max").contains(operation)) {
                     throw new IllegalArgumentException("지원 연산: count, sum, mean, min, max");
@@ -49,7 +49,7 @@ final class GroupDatasetSupport {
                 aggregations.add(new GroupAggregation(operation, numericColumn, outputName));
             }
         } else {
-            String operation = requiredText(a, "operation").toLowerCase(Locale.ROOT);
+            String operation = ToolArgumentSupport.requiredText(a, "operation").toLowerCase(Locale.root);
             String numericColumn = a.path("numeric_column").asText("").trim();
             if (!Set.of("count", "sum", "mean", "min", "max").contains(operation)) {
                 throw new IllegalArgumentException("지원 연산: count, sum, mean, min, max");
@@ -75,7 +75,7 @@ final class GroupDatasetSupport {
         ScanPhaseMetrics scanMetrics = new ScanPhaseMetrics();
         try (CsvReadSupport.ProfiledCsvReader parser = new CsvReadSupport.ProfiledCsvReader(file, includeProfile)) {
             List<String> headers = parser.headers();
-            validateCsvHeaders(headers);
+            validateCsvHeaders.accept(headers);
             int groupIndex = headers.indexOf(groupColumn);
             if (groupIndex < 0) throw new IllegalArgumentException("그룹 열을 찾을 수 없습니다: " + groupColumn);
             for (GroupAggregation aggregation : aggregations) {
@@ -94,7 +94,7 @@ final class GroupDatasetSupport {
                 long rowStarted = includeProfile ? System.nanoTime() : 0L;
                 long numericStartedTotal = scanMetrics.numericConversionNanos;
                 long aggregationStartedTotal = scanMetrics.aggregationNanos;
-                checkCancellation();
+                checkCancellation.run();
                 rows++;
                 String key = groupIndex < record.length ? record[groupIndex] : "";
                 GroupAccumulator acc = groups.get(key);
@@ -136,7 +136,7 @@ final class GroupDatasetSupport {
                     - scanMetrics.numericConversionNanos - scanMetrics.aggregationNanos);
             }
             long materializationStarted = includeProfile ? System.nanoTime() : 0L;
-            ArrayNode results = JSON.createArrayNode();
+            ArrayNode results = json.createArrayNode();
             List<String> outputColumns = new ArrayList<>();
             outputColumns.add(groupColumn);
             if (multi) {
@@ -189,7 +189,7 @@ final class GroupDatasetSupport {
                  CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
                 printer.printRecord(outputColumns);
                 for (JsonNode item : results) {
-                    checkCancellation();
+                    checkCancellation.run();
                     List<String> row = new ArrayList<>();
                     row.add(item.path("group").asText());
                     for (int i = 1; i < outputColumns.size(); i++) {
@@ -205,7 +205,7 @@ final class GroupDatasetSupport {
 
             if (includeProfile) outputWriteMs = (System.nanoTime() - outputWriteStarted) / 1_000_000.0;
             responseBuildStarted = includeProfile ? System.nanoTime() : 0L;
-            ObjectNode result = JSON.createObjectNode();
+            ObjectNode result = json.createObjectNode();
             result.put("success", true);
             result.put("rows_processed", rows);
             result.put("group_count", groups.size());
@@ -220,10 +220,10 @@ final class GroupDatasetSupport {
             } else {
                 result.put("operation", aggregations.get(0).operation);
             }
-            result.put("output_file", ROOT.relativize(output).toString());
+            result.put("output_file", root.relativize(output).toString());
             result.put("output_rows", results.size());
             if ("compact".equals(responseFormat)) {
-                result.set("columns", JSON.valueToTree(outputColumns));
+                result.set("columns", json.valueToTree(outputColumns));
                 ArrayNode compactRows = result.putArray("rows");
                 for (JsonNode group : results) {
                     ArrayNode row = compactRows.addArray();
@@ -236,7 +236,7 @@ final class GroupDatasetSupport {
                 }
             } else {
                 result.set("groups", results);
-                result.set("output_columns", JSON.valueToTree(outputColumns));
+                result.set("output_columns", json.valueToTree(outputColumns));
             }
             if (includeProfile) {
                 ObjectNode profile = result.putObject("profile_ms");
