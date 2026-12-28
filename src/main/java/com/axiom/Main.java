@@ -1273,21 +1273,11 @@ public final class Main {
     }
 
     private static void requireCsvSize(Path file) throws IOException {
-        long size = Files.size(file);
-        if (size > MAX_CSV_BYTES) {
-            throw new IllegalArgumentException("CSV 파일은 25 MiB 이하만 처리할 수 있습니다.");
-        }
+        CsvInputValidationSupport.requireSize(file, MAX_CSV_BYTES);
     }
 
     private static void validateCsvHeaders(List<String> headers) {
-        if (headers.isEmpty() || headers.size() > MAX_CSV_COLUMNS) {
-            throw new IllegalArgumentException("CSV 열 수는 1~256개로 제한됩니다.");
-        }
-        for (String header : headers) {
-            if (header == null || header.isBlank()) {
-                throw new IllegalArgumentException("CSV 헤더 이름은 비어 있을 수 없습니다.");
-            }
-        }
+        CsvInputValidationSupport.validateHeaders(headers, MAX_CSV_COLUMNS);
     }
 
 
