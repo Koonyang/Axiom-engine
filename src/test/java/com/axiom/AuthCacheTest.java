@@ -38,4 +38,29 @@ class AuthCacheTest {
         assertFalse(auth("h", false));
         assertEquals(4, checks.get(), "failures are not cached");
     }
+
+    @Test
+    void evictsLeastRecentlyUsedEntriesAtTheConfiguredBound() throws Exception {
+        AuthCache bounded = new AuthCache(1000, now::get, 2);
+        AtomicInteger aChecks = new AtomicInteger();
+        AtomicInteger bChecks = new AtomicInteger();
+        AtomicInteger cChecks = new AtomicInteger();
+
+        assertEquals(Caller.EVE, bounded.authenticate("a", "ha", () -> { aChecks.incrementAndGet(); return Caller.EVE; }));
+        assertEquals(Caller.EVE, bounded.authenticate("b", "hb", () -> { bChecks.incrementAndGet(); return Caller.EVE; }));
+        assertEquals(Caller.EVE, bounded.authenticate("a", "ha", () -> { aChecks.incrementAndGet(); return Caller.EVE; }));
+        assertEquals(Caller.EVE, bounded.authenticate("c", "hc", () -> { cChecks.incrementAndGet(); return Caller.EVE; }));
+
+        // Touching a made b the least-recently-used entry, so b must be verified again.
+        assertEquals(Caller.EVE, bounded.authenticate("b", "hb", () -> { bChecks.incrementAndGet(); return Caller.EVE; }));
+        assertEquals(1, aChecks.get());
+        assertEquals(2, bChecks.get());
+        assertEquals(1, cChecks.get());
+    }
+
+    @Test
+    void rejectsNonPositiveCacheBounds() {
+        assertThrows(IllegalArgumentException.class, () -> new AuthCache(1000, now::get, 0));
+        assertThrows(IllegalArgumentException.class, () -> new AuthCache(0, now::get, 1));
+    }
 }
