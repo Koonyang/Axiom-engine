@@ -165,6 +165,12 @@ final class McpSdkRuntime {
     }
 
     static Server createHttpServer(String token, int port, KeyAuthenticator keys) throws Exception {
+        return createHttpServer(token, port, keys,
+            new ApiKeyRateLimiter(configuredApiKeyRateLimit(), 60_000, 4096, System::currentTimeMillis));
+    }
+
+    static Server createHttpServer(String token, int port, KeyAuthenticator keys,
+                                   ApiKeyRateLimiter rateLimiter) throws Exception {
         if (token == null || token.isBlank()) {
             throw new IllegalArgumentException("HTTP bearer token is required.");
         }
@@ -192,7 +198,7 @@ final class McpSdkRuntime {
         context.setContextPath("/");
         context.addServlet(new ServletHolder(new HealthServlet()), "/health");
         context.addServlet(new ServletHolder(transport), "/mcp");
-        context.addFilter(new FilterHolder(new BearerAuthFilter(token, keys)), "/mcp",
+        context.addFilter(new FilterHolder(new BearerAuthFilter(token, keys, rateLimiter)), "/mcp",
             EnumSet.of(DispatcherType.REQUEST));
         context.addServlet(new ServletHolder(new AdminConsoleServlet()), "/admin/console");
         context.addServlet(new ServletHolder(new ApiKeyAdminServlet()), "/admin/api-keys/*");
@@ -217,9 +223,11 @@ final class McpSdkRuntime {
         private final String allowedOrigin;
 
         private final KeyAuthenticator keys;
+        private final ApiKeyRateLimiter rateLimiter;
 
-        private BearerAuthFilter(String token, KeyAuthenticator keys) {
+        private BearerAuthFilter(String token, KeyAuthenticator keys, ApiKeyRateLimiter rateLimiter) {
             this.keys = keys;
+            this.rateLimiter = rateLimiter;
             this.expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
             this.allowedOrigin = System.getenv("AXIOM_ALLOWED_ORIGIN");
         }
@@ -253,6 +261,15 @@ final class McpSdkRuntime {
                     return;
                 }
                 if (caller != null) {
+                    String tokenValue = authorization.substring("Bearer ".length());
+                    int separator = tokenValue.indexOf('.', 9);
+                    String keyId = tokenValue.substring(9, separator);
+                    ApiKeyRateLimiter.Decision decision = rateLimiter.acquire(keyId);
+                    if (!decision.allowed()) {
+                        httpResponse.setHeader("Retry-After", Long.toString(decision.retryAfterSeconds()));
+                        httpResponse.sendError(429, "API key request limit exceeded.");
+                        return;
+                    }
                     request.setAttribute(CALLER, caller);
                     chain.doFilter(request, response);
                     return;
@@ -263,6 +280,16 @@ final class McpSdkRuntime {
         }
 
         @Override public void destroy() {}
+    }
+
+    private static int configuredApiKeyRateLimit() {
+        String configured = System.getenv("AXIOM_API_KEY_REQUESTS_PER_MINUTE");
+        if (configured == null || configured.isBlank()) return 600;
+        try {
+            return Integer.parseInt(configured.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("AXIOM_API_KEY_REQUESTS_PER_MINUTE must be a positive integer.", e);
+        }
     }
 
     /** API-key management is restricted to the legacy owner/master token. */
