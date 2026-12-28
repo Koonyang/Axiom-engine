@@ -263,7 +263,7 @@ final class McpSdkRuntime {
                 if (caller != null) {
                     String tokenValue = authorization.substring("Bearer ".length());
                     int separator = tokenValue.indexOf('.', 9);
-                    String keyId = tokenValue.substring(9, separator);
+                    String keyId = separator > 9 ? tokenValue.substring(9, separator) : tokenValue;
                     ApiKeyRateLimiter.Decision decision = rateLimiter.acquire(keyId);
                     if (!decision.allowed()) {
                         httpResponse.setHeader("Retry-After", Long.toString(decision.retryAfterSeconds()));
