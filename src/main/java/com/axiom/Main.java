@@ -453,7 +453,7 @@ public final class Main {
         }
     }
 
-    private static void checkCancellation() {
+    static void checkCancellation() {
         if (Thread.currentThread().isInterrupted()) {
             throw new CancellationException("작업이 취소되었습니다.");
         }
@@ -807,11 +807,11 @@ public final class Main {
             ? unix.getMaxFileDescriptorCount() : -1L;
     }
 
-    private static double parseFiniteSortNumber(String raw) {
+    static double parseFiniteSortNumber(String raw) {
         return SortValueSupport.parseFiniteNumber(raw);
     }
 
-    private static int compareSortValues(String left, String right, String sortType, String order) {
+    static int compareSortValues(String left, String right, String sortType, String order) {
         return SortValueSupport.compare(left, right, sortType, order);
     }
 
@@ -838,11 +838,11 @@ public final class Main {
         @Override public void close() throws IOException { printer.close(); }
     }
 
-    private static void requireCsvSize(Path file) throws IOException {
+    static void requireCsvSize(Path file) throws IOException {
         CsvInputValidationSupport.requireSize(file, MAX_CSV_BYTES);
     }
 
-    private static void validateCsvHeaders(List<String> headers) {
+    static void validateCsvHeaders(List<String> headers) {
         CsvInputValidationSupport.validateHeaders(headers, MAX_CSV_COLUMNS);
     }
 
@@ -937,7 +937,7 @@ public final class Main {
         return TaskExecutionSupport.task(a, TASKS, TASK_COMPLETED_AT, TASK_RESULT_TTL_MS);
     }
 
-    private static Path readableDatasetFile(String name) {
+    static Path readableDatasetFile(String name) {
         return DatasetPathSupport.readableDatasetFile(name, INPUT, OUTPUT);
     }
 
@@ -945,7 +945,7 @@ public final class Main {
         return DatasetPathSupport.inputFile(name, INPUT);
     }
 
-    private static Path outputFile(String name) throws IOException {
+    static Path outputFile(String name) throws IOException {
         return DatasetPathSupport.outputFile(name, OUTPUT);
     }
 
@@ -954,7 +954,7 @@ public final class Main {
         return ToolArgumentSupport.requiredInt(n, key);
     }
 
-    private static String requiredText(JsonNode n, String key) {
+    static String requiredText(JsonNode n, String key) {
         return ToolArgumentSupport.requiredText(n, key);
     }
 
