@@ -217,11 +217,14 @@ final class McpSdkRuntime {
         private final String allowedOrigin;
 
         private final KeyAuthenticator keys;
+        private final ApiKeyRateLimiter rateLimiter;
 
         private BearerAuthFilter(String token, KeyAuthenticator keys) {
             this.keys = keys;
             this.expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
             this.allowedOrigin = System.getenv("AXIOM_ALLOWED_ORIGIN");
+            this.rateLimiter = new ApiKeyRateLimiter(configuredApiKeyRateLimit(), 60_000L, 4096,
+                System::currentTimeMillis);
         }
 
         @Override public void init(FilterConfig filterConfig) {}
@@ -253,6 +256,16 @@ final class McpSdkRuntime {
                     return;
                 }
                 if (caller != null) {
+                    String tokenValue = authorization.substring("Bearer ".length());
+                    int separator = tokenValue.indexOf('.', 9);
+                    String keyId = separator > 9 ? tokenValue.substring(9, separator) : tokenValue;
+                    ApiKeyRateLimiter.Decision decision = rateLimiter.acquire(keyId);
+                    if (!decision.allowed()) {
+                        httpResponse.setHeader("Retry-After", Long.toString(decision.retryAfterSeconds()));
+                        httpResponse.sendError(HttpServletResponse.SC_TOO_MANY_REQUESTS,
+                            "API key request limit exceeded.");
+                        return;
+                    }
                     request.setAttribute(CALLER, caller);
                     chain.doFilter(request, response);
                     return;
@@ -263,6 +276,18 @@ final class McpSdkRuntime {
         }
 
         @Override public void destroy() {}
+    }
+
+    private static int configuredApiKeyRateLimit() {
+        String configured = System.getenv("AXIOM_API_KEY_REQUESTS_PER_MINUTE");
+        if (configured == null || configured.isBlank()) return 600;
+        try {
+            int value = Integer.parseInt(configured.trim());
+            if (value <= 0) throw new NumberFormatException("must be positive");
+            return value;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("AXIOM_API_KEY_REQUESTS_PER_MINUTE must be a positive integer.", e);
+        }
     }
 
     /** API-key management is restricted to the legacy owner/master token. */
