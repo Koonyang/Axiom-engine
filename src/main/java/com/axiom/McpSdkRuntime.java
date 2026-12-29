@@ -262,7 +262,7 @@ final class McpSdkRuntime {
                     ApiKeyRateLimiter.Decision decision = rateLimiter.acquire(keyId);
                     if (!decision.allowed()) {
                         httpResponse.setHeader("Retry-After", Long.toString(decision.retryAfterSeconds()));
-                        httpResponse.sendError(HttpServletResponse.SC_TOO_MANY_REQUESTS,
+                        httpResponse.sendError(429,
                             "API key request limit exceeded.");
                         return;
                     }
