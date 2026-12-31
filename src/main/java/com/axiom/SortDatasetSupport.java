@@ -285,4 +285,28 @@ final class SortDatasetSupport {
     }
 
 
+    private static final class CsvRunSink implements ExternalSortSupport.RowSink {
+        private final CSVPrinter printer;
+
+        CsvRunSink(Path file, List<String> headers, boolean createNew) throws IOException {
+            Writer writer = createNew
+                ? Files.newBufferedWriter(file, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                : Files.newBufferedWriter(file, StandardCharsets.UTF_8);
+            CSVPrinter created;
+            try {
+                created = new CSVPrinter(writer, CSVFormat.DEFAULT);
+                created.printRecord(headers);
+            } catch (IOException | RuntimeException e) {
+                try { writer.close(); } catch (IOException ignored) { }
+                throw e;
+            }
+            this.printer = created;
+        }
+
+        @Override public void write(String[] row) throws IOException { printer.printRecord((Object[]) row); }
+
+        @Override public void close() throws IOException { printer.close(); }
+    }
+
+
 }
